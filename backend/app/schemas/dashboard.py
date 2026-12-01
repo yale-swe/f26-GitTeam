@@ -45,12 +45,21 @@ class ContributorActivityRead(CamelModel):
     pull_requests: int
 
 
+class HealthBreakdown(CamelModel):
+    milestone_score: int | None = Field(ge=0, le=100)
+    blocker_score: int | None = Field(ge=0, le=100)
+    activity_score: int | None = Field(ge=0, le=100)
+    uses_last_synced_activity: bool
+    has_overdue_milestone: bool
+
+
 class DashboardResponse(CamelModel):
     """Combined project-health data returned to the dashboard frontend."""
 
     project: ProjectRead
     health_score: int | None = Field(default=None, ge=0, le=100)
     overall_health: HealthStatus
+    health_breakdown: HealthBreakdown
     integrations: list[IntegrationStatusRead]
     upcoming_deadlines: list[MilestoneRead]
     recent_activity: list[ActivityItemRead]

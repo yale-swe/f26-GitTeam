@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import Field
 
 from app.models.enums import (
+    DeliverableStatus,
     HealthStatus,
     IntegrationProvider,
     IntegrationState,
@@ -11,10 +12,15 @@ from app.models.enums import (
 from app.schemas.base import CamelModel
 
 
+class HealthDeliverableInput(CamelModel):
+    status: DeliverableStatus
+
+
 class HealthMilestoneInput(CamelModel):
     title: str
     due_at: datetime
     status: MilestoneStatus
+    deliverables: list[HealthDeliverableInput] = Field(default_factory=list)
 
 
 class HealthActivityInput(CamelModel):
@@ -25,6 +31,7 @@ class HealthActivityInput(CamelModel):
 class HealthIntegrationInput(CamelModel):
     provider: IntegrationProvider
     status: IntegrationState
+    last_successful_sync_at: datetime | None = None
 
 
 class HealthScoreRequest(CamelModel):

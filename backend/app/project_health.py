@@ -1,17 +1,16 @@
 """Deterministic project-health scoring from current project evidence.
 
-The score deliberately uses only data that DevSync already stores: milestone
-status/deadlines, normalized integration activity, known blockers, and
-integration state. Generated summaries and raw commit/message counts are not
-scored because they are either derived or too easy to misinterpret.
+The score uses stored milestone progress and deadlines, supported blockers, and
+activity recency. Integration availability indicates how current the score is.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from math import floor
+from math import floor, fsum
 from typing import Protocol
 
+from app.milestone_progress import DeliverableEvidence, calculate_progress
 from app.models.enums import (
     HealthStatus,
     IntegrationProvider,
@@ -25,14 +24,17 @@ ACTIVITY_WEIGHT = 0.20
 
 
 class MilestoneEvidence(Protocol):
-    title: str
     due_at: datetime
     status: MilestoneStatus
+
+    @property
+    def deliverables(self) -> Sequence[DeliverableEvidence]: ...
 
 
 class IntegrationEvidence(Protocol):
     provider: IntegrationProvider
     status: IntegrationState
+    last_successful_sync_at: datetime | None
 
 
 class ActivityEvidence(Protocol):
@@ -44,6 +46,11 @@ class ActivityEvidence(Protocol):
 class HealthAssessment:
     score: int | None
     status: HealthStatus
+    milestone_score: int | None
+    blocker_score: int | None
+    activity_score: int | None
+    uses_last_synced_activity: bool
+    has_overdue_milestone: bool
 
 
 def calculate_project_health(
@@ -52,9 +59,10 @@ def calculate_project_health(
     blockers: Sequence[str] | None,
     activity: Sequence[ActivityEvidence],
     integrations: Sequence[IntegrationEvidence],
+    blocker_analysis_available: bool = True,
     now: datetime | None = None,
 ) -> HealthAssessment:
-    """Return a stable 0-100 score; exclude unavailable or stale integration data."""
+    """Score the given evidence for a fixed time and report its limitations."""
 
     now = _as_utc(now or datetime.now(UTC))
     milestone_score = _score_milestones(milestones, now)
@@ -64,69 +72,79 @@ def calculate_project_health(
         for item in integrations
         if IntegrationState(item.status) == IntegrationState.HEALTHY
     }
-    if blockers is not None:
-        blocker_score = max(0, 100 - 15 * len(blockers))
-    else:
-        blocker_score = None
-
-    current_activity = [item for item in activity if item.source in current_sources]
-    activity_score = _score_activity(current_activity, current_sources, now)
-
-    if milestone_score is None or activity_score is None:
-        return HealthAssessment(score=None, status=HealthStatus.UNKNOWN)
-
-    components = (
-        (milestone_score, MILESTONE_WEIGHT),
-        (blocker_score, BLOCKER_WEIGHT),
-        (activity_score, ACTIVITY_WEIGHT),
+    prior_sync_sources = {
+        IntegrationProvider(item.provider)
+        for item in integrations
+        if item.last_successful_sync_at is not None
+    } - current_sources
+    # Keep a previously synced source in the average during an outage, while
+    # requiring at least one healthy source to publish a numeric score.
+    activity_score = (
+        _score_activity(activity, current_sources | prior_sync_sources, now)
+        if current_sources
+        else None
     )
-    available = [(value, weight) for value, weight in components if value is not None]
-    available_weight = sum(weight for _, weight in available)
-    score = _round_score(sum(value * weight for value, weight in available) / available_weight)
-
     has_overdue_milestone = any(
         MilestoneStatus(item.status) != MilestoneStatus.COMPLETED and _as_utc(item.due_at) < now
         for item in milestones
     )
-    if has_overdue_milestone or score < 50:
+    blocker_score = max(0, 100 - 15 * len(blockers)) if blockers is not None else None
+    score = None
+    if milestone_score is not None and activity_score is not None:
+        weighted_evidence = milestone_score * MILESTONE_WEIGHT + activity_score * ACTIVITY_WEIGHT
+        baseline = weighted_evidence / (MILESTONE_WEIGHT + ACTIVITY_WEIGHT)
+        if blockers is not None and not blocker_analysis_available:
+            # A known blocker can only lower the provisional score when the
+            # rest of the blocker evidence is unavailable.
+            blocker_score = _round_score(max(0, baseline - 15 * len(blockers)))
+        if blocker_score is None:
+            score = _round_score(baseline)
+        else:
+            score = _round_score(weighted_evidence + blocker_score * BLOCKER_WEIGHT)
+
+    if has_overdue_milestone or (score is not None and score < 50):
         status = HealthStatus.BLOCKED
+    elif score is None:
+        status = HealthStatus.UNKNOWN
     elif score < 80:
         status = HealthStatus.AT_RISK
     else:
         status = HealthStatus.HEALTHY
 
-    return HealthAssessment(score=score, status=status)
+    return HealthAssessment(
+        score=score,
+        status=status,
+        milestone_score=milestone_score,
+        blocker_score=blocker_score,
+        activity_score=activity_score,
+        uses_last_synced_activity=score is not None and bool(prior_sync_sources),
+        has_overdue_milestone=has_overdue_milestone,
+    )
 
 
 def _score_milestones(milestones: Sequence[MilestoneEvidence], now: datetime) -> int | None:
     if not milestones:
         return None
 
-    open_milestones = sorted(
-        (item for item in milestones if MilestoneStatus(item.status) != MilestoneStatus.COMPLETED),
-        key=lambda item: _as_utc(item.due_at),
+    # Keep the scoring set fixed when a milestone completes. Deadline penalties
+    # already make near-term and overdue work pull the average down.
+    return _round_score(
+        fsum(_score_one_milestone(item, now) for item in milestones) / len(milestones)
     )
-    if not open_milestones:
+
+
+def _score_one_milestone(milestone: MilestoneEvidence, now: datetime) -> float:
+    status = MilestoneStatus(milestone.status)
+    if status == MilestoneStatus.COMPLETED:
         return 100
 
-    relevant = open_milestones[:2]
-    weights = (1.0,) if len(relevant) == 1 else (0.7, 0.3)
-    scores = [_score_one_milestone(item, now) for item in relevant]
-    return _round_score(sum(value * weight for value, weight in zip(scores, weights, strict=True)))
-
-
-def _score_one_milestone(milestone: MilestoneEvidence, now: datetime) -> int:
-    status = MilestoneStatus(milestone.status)
     base = {
         MilestoneStatus.PLANNED: 80,
         MilestoneStatus.IN_PROGRESS: 90,
         MilestoneStatus.AT_RISK: 55,
-        MilestoneStatus.COMPLETED: 100,
     }[status]
     days = (_as_utc(milestone.due_at) - now).total_seconds() / 86_400
-    if status == MilestoneStatus.COMPLETED:
-        penalty = 0
-    elif days < 0:
+    if days < 0:
         penalty = 50
     elif days <= 3:
         penalty = 20
@@ -136,19 +154,19 @@ def _score_one_milestone(milestone: MilestoneEvidence, now: datetime) -> int:
         penalty = 5
     else:
         penalty = 0
-    return max(0, base - penalty)
+    completed, total, _ = calculate_progress(milestone.deliverables)
+    scheduled_score = max(0, base - penalty)
+    progress = completed / total if total else 0
+    return scheduled_score + (100 - scheduled_score) * progress
 
 
 def _score_activity(
     activity: Sequence[ActivityEvidence],
-    current_sources: set[IntegrationProvider],
+    sources: set[IntegrationProvider],
     now: datetime,
-) -> int | None:
-    if not current_sources:
-        return None
-
+) -> int:
     source_scores: list[int] = []
-    for source in current_sources:
+    for source in sources:
         source_activity = [item for item in activity if item.source == source]
         if not source_activity:
             source_scores.append(0)

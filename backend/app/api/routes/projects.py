@@ -26,10 +26,16 @@ from app.schemas.dashboard import (
     ContributorActivityRead,
     DashboardResponse,
     FeatureSuggestionRead,
+    HealthBreakdown,
 )
 from app.schemas.milestone import MilestoneInput
 from app.schemas.project import FeatureCompletionUpdate, ProjectCreate, ProjectRead, ProjectUpdate
-from app.services.project_analysis import read_latest_project_analysis, resolve_analysis_claims
+from app.services.project_activity import healthy_activity, selected_project_activity
+from app.services.project_analysis import (
+    read_latest_project_analysis,
+    resolve_analysis_claims,
+    resolve_project_blockers,
+)
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -85,7 +91,7 @@ def _get_dashboard_project_or_404(
         select(Project)
         .where(Project.id == project_id, accessible_to(user_id))
         .options(
-            selectinload(Project.milestones),
+            selectinload(Project.milestones).selectinload(Milestone.deliverables),
             selectinload(Project.deliverables),
             selectinload(Project.integrations),
             selectinload(Project.activity_items),
@@ -160,13 +166,9 @@ def get_project_dashboard(
     """Return the stored project evidence and its calculated health in one response."""
 
     project = _get_dashboard_project_or_404(db, project_id, user_id)
-    current_sources = {
-        integration.provider
-        for integration in project.integrations
-        if integration.status == IntegrationState.HEALTHY
-    }
+    selected_activity = selected_project_activity(project)
     current_activity = sorted(
-        (item for item in project.activity_items if item.source in current_sources),
+        healthy_activity(selected_activity, project.integrations),
         key=lambda item: item.occurred_at,
         reverse=True,
     )
@@ -182,7 +184,7 @@ def get_project_dashboard(
 
     analysis = read_latest_project_analysis(project)
     blocker_evidence = analysis.output.blockers if analysis.output is not None else None
-    blocker_details = resolve_analysis_claims(project, blocker_evidence or [])
+    blocker_details = resolve_project_blockers(project, blocker_evidence or [])
     next_step_details = resolve_analysis_claims(
         project, analysis.output.next_steps if analysis.output is not None else []
     )
@@ -207,8 +209,9 @@ def get_project_dashboard(
     next_steps = [claim.text for claim in next_step_details]
     assessment = calculate_project_health(
         milestones=project.milestones,
-        blockers=blockers if blocker_evidence is not None else None,
-        activity=current_activity,
+        blockers=blockers if blockers or blocker_evidence is not None else None,
+        blocker_analysis_available=blocker_evidence is not None,
+        activity=selected_activity,
         integrations=project.integrations,
     )
 
@@ -235,6 +238,13 @@ def get_project_dashboard(
         project=project,
         health_score=assessment.score,
         overall_health=assessment.status,
+        health_breakdown=HealthBreakdown(
+            milestone_score=assessment.milestone_score,
+            blocker_score=assessment.blocker_score,
+            activity_score=assessment.activity_score,
+            uses_last_synced_activity=assessment.uses_last_synced_activity,
+            has_overdue_milestone=assessment.has_overdue_milestone,
+        ),
         integrations=project.integrations,
         upcoming_deadlines=upcoming_deadlines,
         recent_activity=recent_activity,
