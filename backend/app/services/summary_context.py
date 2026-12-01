@@ -19,6 +19,7 @@ from app.schemas.summary import (
     SummaryMilestoneEvidence,
     SummaryProjectEvidence,
 )
+from app.services.project_activity import healthy_activity, selected_project_activity
 
 SUMMARY_ACTIVITY_LIMIT = 50
 _PROVIDER_LABELS = {
@@ -60,8 +61,9 @@ def build_summary_context(
         for integration in project.integrations
         if integration.status == IntegrationState.HEALTHY
     }
+    selected_activity = selected_project_activity(project)
     current_activity = sorted(
-        (item for item in project.activity_items if item.source in current_sources),
+        healthy_activity(selected_activity, project.integrations),
         key=lambda item: (item.occurred_at, str(item.id)),
         reverse=True,
     )
@@ -70,7 +72,7 @@ def build_summary_context(
         # Blockers are extracted by the analysis being generated, so they are
         # unavailable for this preliminary context score rather than known empty.
         blockers=None,
-        activity=current_activity,
+        activity=selected_activity,
         integrations=project.integrations,
     )
 
