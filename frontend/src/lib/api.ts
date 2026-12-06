@@ -105,6 +105,11 @@ export function listDiscordChannels() {
   return apiFetch<DiscordGuildOption[]>("/api/discord/channels");
 }
 
+/** URL that adds the shared DevSync bot to a Discord server. */
+export function getDiscordInviteUrl() {
+  return apiFetch<{ url: string }>("/api/discord/invite").then((invite) => invite.url);
+}
+
 /** Attach a Discord channel to a project as an integration source. */
 export function connectDiscord(
   projectId: string,

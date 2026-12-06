@@ -11,7 +11,7 @@ import PageHeader from "@/components/PageHeader/PageHeader";
 import SectionHeader from "@/components/SectionHeader/SectionHeader";
 import SetupStepper from "@/components/SetupStepper/SetupStepper";
 import StatusPill from "@/components/StatusPill/StatusPill";
-import { listDiscordChannels } from "@/lib/api";
+import { getDiscordInviteUrl, listDiscordChannels } from "@/lib/api";
 import type { DiscordGuildOption } from "@/lib/types";
 import type { DraftDiscordChannel } from "@/lib/projectDraft";
 import { useProjectDraft } from "@/lib/useProjectDraft";
@@ -70,19 +70,58 @@ export default function ConnectIntegrations() {
   const [guilds, setGuilds] = useState<DiscordGuildOption[] | null>(null);
   const [channelsError, setChannelsError] = useState<string | null>(null);
   const [loadingChannels, setLoadingChannels] = useState(true);
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState(false);
 
   useEffect(() => {
-    // Runs once on mount; initial state already is loading with no error.
     let active = true;
-    listDiscordChannels()
-      .then((data) => {
-        if (active) setGuilds(data);
+    let request = 0;
+
+    function load(initial: boolean) {
+      const current = ++request;
+      if (initial) {
+        setLoadingChannels(true);
+        setChannelsError(null);
+      }
+      listDiscordChannels()
+        .then((data) => {
+          if (!active || current !== request) return;
+          setGuilds(data);
+          setChannelsError(null);
+        })
+        .catch(() => {
+          if (!active || current !== request || !initial) return;
+          setChannelsError("Discord channels couldn't be loaded. Try refreshing the page.");
+        })
+        .finally(() => {
+          if (!active || current !== request || !initial) return;
+          setLoadingChannels(false);
+        });
+    }
+
+    load(true);
+
+    // Discord does not notify this page when the bot is added. Coming back to
+    // the tab is what loads the new server's channels.
+    function onVisible() {
+      if (document.visibilityState === "visible") load(false);
+    }
+
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getDiscordInviteUrl()
+      .then((url) => {
+        if (active) setInviteUrl(url);
       })
       .catch(() => {
-        if (active) setChannelsError("Discord channels couldn't be loaded. Try refreshing the page.");
-      })
-      .finally(() => {
-        if (active) setLoadingChannels(false);
+        if (active) setInviteError(true);
       });
     return () => {
       active = false;
@@ -173,6 +212,26 @@ export default function ConnectIntegrations() {
               title="Choose a Discord channel"
               description="Select the project channel with decisions, blockers, and coordination context."
             />
+            {inviteUrl && (
+              <div className={styles.invite}>
+                <a
+                  className={styles.inviteLink}
+                  href={inviteUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Invite the bot to a server
+                </a>
+                <p className={styles.bodySmall}>
+                  After Discord adds the bot, come back to this tab. The channel list updates on its own.
+                </p>
+              </div>
+            )}
+            {inviteError && (
+              <p className={styles.bodySmall} role="alert">
+                The bot invite link couldn&apos;t be loaded.
+              </p>
+            )}
             {loadingChannels && <p className={styles.bodySmall}>Loading channels…</p>}
             {channelsError && (
               <p className={styles.bodySmall} role="alert">
