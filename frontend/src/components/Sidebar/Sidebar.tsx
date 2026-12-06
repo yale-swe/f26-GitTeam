@@ -4,7 +4,7 @@ import ProjectSwitcher from "@/components/ProjectSwitcher/ProjectSwitcher";
 import styles from "./Sidebar.module.css";
 import Link from "next/link";
 import type { IntegrationStatus, Project } from "@/lib/types";
-import { syncStatusToDot } from "@/lib/dashboardFormat";
+import { syncStatusToDot, timeAgo } from "@/lib/dashboardFormat";
 
 export type NavKey = "projects" | "health" | "milestones";
 
@@ -21,10 +21,28 @@ const navItems: { key: NavKey; label: string; icon: IconName; activeIcon: IconNa
   { key: "milestones", label: "Milestones", icon: "milestone-16-gray", activeIcon: "milestone-16-blue", href: "/milestones" },
 ];
 
+const integrationStatusLabels: Record<IntegrationStatus["status"], string> = {
+  connected: "Connected",
+  syncing: "Syncing",
+  healthy: "Healthy",
+  stale: "Stale",
+  failed: "Failed",
+};
+
+function integrationSyncText(integration: IntegrationStatus) {
+  if (!integration.lastSuccessfulSyncAt) return "Not synced yet";
+
+  const age = timeAgo(integration.lastSuccessfulSyncAt);
+  return integration.status === "healthy"
+    ? `Synced ${age}`
+    : `Last successful sync ${age}`;
+}
+
 type SidebarProps = {
   active: NavKey;
   // The project switcher and connection list only appear once a project exists.
   showProjectContext?: boolean;
+  showConnections?: boolean;
   projectId?: string;
   projectName?: string;
   /** Projects offered by the switcher. Without them the current project is shown as plain text. */
@@ -35,6 +53,7 @@ type SidebarProps = {
 export default function Sidebar({
   active,
   showProjectContext = true,
+  showConnections = true,
   projectId,
   projectName,
   projects,
@@ -49,7 +68,7 @@ export default function Sidebar({
 
       {showProjectContext && (
         <div className={styles.projectSwitcher}>
-          <p className={styles.overline}>Current project</p>
+          <p className={styles.overline}>{projectId ? "Current project" : "Viewing"}</p>
           <ProjectSwitcher active={active} projectId={projectId} projectName={projectName} projects={projects} />
         </div>
       )}
@@ -80,7 +99,7 @@ export default function Sidebar({
 
       <div className={styles.spacer} />
 
-      {showProjectContext && (
+      {showProjectContext && showConnections && (
         <div className={styles.connections}>
           <p className={styles.overline}>Connected</p>
           {integrations.length === 0 ? (
@@ -89,15 +108,24 @@ export default function Sidebar({
             integrations.map((integration) => (
               <div key={integration.provider} className={styles.connection}>
                 <Icon name={integration.provider === "github" ? "github-14-gray" : "hash-14-gray"} />
-                <p>{integration.provider === "github" ? "GitHub" : "Discord"}</p>
-                <Icon name={syncStatusToDot(integration.status)} />
+                <div className={styles.connectionCopy}>
+                  <div className={styles.connectionHeading}>
+                    <p>{integration.provider === "github" ? "GitHub" : "Discord"}</p>
+                    <span className={styles.connectionStatus}>
+                      <Icon name={syncStatusToDot(integration.status)} />
+                      {integrationStatusLabels[integration.status]}
+                    </span>
+                  </div>
+                  <p className={styles.connectionSync}>{integrationSyncText(integration)}</p>
+                </div>
               </div>
             ))
           )}
         </div>
-      )}
+      )
+      }
 
       <AccountMenu />
-    </aside>
+    </aside >
   );
 }

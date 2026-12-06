@@ -1,45 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import ActivityRow from "@/components/ActivityRow/ActivityRow";
 import AppShell from "@/components/AppShell/AppShell";
 import Button from "@/components/Button/Button";
 import Card from "@/components/Card/Card";
+import DiscordChannelPicker from "@/components/DiscordChannelPicker/DiscordChannelPicker";
 import Icon, { type IconName } from "@/components/Icon/Icon";
 import PageHeader from "@/components/PageHeader/PageHeader";
 import SectionHeader from "@/components/SectionHeader/SectionHeader";
 import SetupStepper from "@/components/SetupStepper/SetupStepper";
 import StatusPill from "@/components/StatusPill/StatusPill";
-import { listDiscordChannels } from "@/lib/api";
-import type { DiscordGuildOption } from "@/lib/types";
-import type { DraftDiscordChannel } from "@/lib/projectDraft";
 import { useProjectDraft } from "@/lib/useProjectDraft";
 import styles from "./ConnectIntegrations.module.css";
-
-type Option = {
-  name: string;
-  meta: string;
-  selected: boolean;
-  tag?: { label: string; tone: "blue" | "gray" };
-};
-
-// GitHub project routes do not exist yet, so this list stays a static preview.
-const repositories: Option[] = [
-  {
-    name: "cs424-team7/campus-cart",
-    meta: "TypeScript · updated 18 minutes ago",
-    selected: true,
-    tag: { label: "Recommended", tone: "blue" },
-  },
-  {
-    name: "cs424-team7/campus-cart-api",
-    meta: "Node.js · updated yesterday",
-    selected: false,
-    tag: { label: "Private", tone: "gray" },
-  },
-  { name: "alexm-dev/campus-cart-prototype", meta: "JavaScript · updated 12 days ago", selected: false },
-];
 
 function SelectionOption({
   name,
@@ -47,7 +19,6 @@ function SelectionOption({
   selected,
   icon,
   selectedIcon,
-  tag,
   onToggle,
 }: {
   name: string;
@@ -55,7 +26,6 @@ function SelectionOption({
   selected: boolean;
   icon: IconName;
   selectedIcon: IconName;
-  tag?: { label: string; tone: "blue" | "gray" };
   onToggle?: () => void;
 }) {
   const content = (
@@ -67,7 +37,6 @@ function SelectionOption({
         <p className={styles.optionName}>{name}</p>
         <p className={styles.optionMeta}>{meta}</p>
       </div>
-      {tag && <StatusPill tone={tag.tone}>{tag.label}</StatusPill>}
       <span className={`${styles.radio} ${selected ? styles.radioSelected : ""}`}>
         {selected && <span className={styles.radioDot} />}
       </span>
@@ -94,37 +63,6 @@ function SelectionOption({
 
 export default function ConnectIntegrations() {
   const { draft, updateDraft, hydrated } = useProjectDraft();
-  const [guilds, setGuilds] = useState<DiscordGuildOption[] | null>(null);
-  const [channelsError, setChannelsError] = useState<string | null>(null);
-  const [loadingChannels, setLoadingChannels] = useState(true);
-
-  useEffect(() => {
-    // Runs once on mount; initial state already is loading with no error.
-    let active = true;
-    listDiscordChannels()
-      .then((data) => {
-        if (active) setGuilds(data);
-      })
-      .catch(() => {
-        if (active) setChannelsError("Discord channels couldn't be loaded. Try refreshing the page.");
-      })
-      .finally(() => {
-        if (active) setLoadingChannels(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const isSelected = (channelId: string) =>
-    draft.discordChannels.some((c) => c.channelId === channelId);
-
-  const selectChannel = (selection: DraftDiscordChannel) => {
-    const already = isSelected(selection.channelId);
-    updateDraft({
-      discordChannels: already ? [] : [selection],
-    });
-  };
 
   return (
     <AppShell activeNav="projects" showProjectContext={false}>
@@ -150,10 +88,14 @@ export default function ConnectIntegrations() {
           </span>
           <div className={styles.statusCopy}>
             <p className={styles.statusName}>GitHub</p>
-            <p className={styles.statusMeta}>Connecting GitHub is coming soon</p>
+            <p className={styles.statusMeta}>
+              {draft.connectGitHub
+                ? "Connects after the project is created"
+                : "Optional. Connect a repository after the project is created"}
+            </p>
           </div>
-          <StatusPill tone="gray" dot>
-            Not connected
+          <StatusPill tone={draft.connectGitHub ? "green" : "gray"} dot>
+            {draft.connectGitHub ? "Selected" : "Not connected"}
           </StatusPill>
         </div>
         <div className={styles.statusCard}>
@@ -178,20 +120,17 @@ export default function ConnectIntegrations() {
         <div className={styles.mainColumn}>
           <Card>
             <SectionHeader
-              title="Choose a GitHub repository"
-              description="GitHub connection is not available yet. This is a preview of what you will link."
+              title="Connect a GitHub repository"
+              description="GitHub asks you to install DevSync after the project is created. You choose the repository there."
             />
-            {repositories.map((repo) => (
-              <SelectionOption
-                key={repo.name}
-                name={repo.name}
-                meta={repo.meta}
-                selected={false}
-                tag={repo.tag}
-                icon="github-16-gray"
-                selectedIcon="github-16-blue"
-              />
-            ))}
+            <SelectionOption
+              name="Connect GitHub"
+              meta="Install the DevSync GitHub App and import commits and pull requests"
+              selected={hydrated && draft.connectGitHub}
+              icon="github-16-gray"
+              selectedIcon="github-16-blue"
+              onToggle={() => updateDraft({ connectGitHub: !draft.connectGitHub })}
+            />
           </Card>
 
           <Card>
@@ -199,42 +138,12 @@ export default function ConnectIntegrations() {
               title="Choose a Discord channel"
               description="Select the project channel with decisions, blockers, and coordination context."
             />
-            {loadingChannels && <p className={styles.bodySmall}>Loading channels…</p>}
-            {channelsError && (
-              <p className={styles.bodySmall} role="alert">
-                {channelsError}
-              </p>
-            )}
-            {!loadingChannels &&
-              !channelsError &&
-              guilds &&
-              guilds.length === 0 && (
-                <p className={styles.bodySmall}>
-                  No Discord channels are available to the DevSync bot yet.
-                </p>
-              )}
-            {!loadingChannels &&
-              !channelsError &&
-              guilds?.map((guild) =>
-                guild.channels.map((channel) => (
-                  <SelectionOption
-                    key={`${guild.id}:${channel.id}`}
-                    name={`# ${channel.name}`}
-                    meta={guild.name}
-                    selected={hydrated && isSelected(channel.id)}
-                    icon="hash-16-gray"
-                    selectedIcon="hash-16-blue"
-                    onToggle={() =>
-                      selectChannel({
-                        guildId: guild.id,
-                        channelId: channel.id,
-                        guildName: guild.name,
-                        channelName: channel.name,
-                      })
-                    }
-                  />
-                )),
-              )}
+            <DiscordChannelPicker
+              selectedChannelId={hydrated ? draft.discordChannels[0]?.channelId : null}
+              onSelect={(selection) =>
+                updateDraft({ discordChannels: selection ? [selection] : [] })
+              }
+            />
           </Card>
         </div>
 

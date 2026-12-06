@@ -5,10 +5,11 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from app.models.enums import AnalysisStatus, IntegrationState
+from app.models.enums import AnalysisStatus, DeliverableStatus, IntegrationState
 from app.models.project import Project
 from app.schemas.dashboard import AnalysisClaimRead, AnalysisEvidenceRead
 from app.schemas.summary import GeneratedProjectSummary, SummaryClaim
+from app.services.project_activity import selected_project_activity
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,9 @@ def read_latest_project_analysis(project: Project) -> ProjectAnalysisResult:
         return ProjectAnalysisResult(status=AnalysisStatus.UNAVAILABLE)
 
     try:
-        output = GeneratedProjectSummary.model_validate(summary.structured_output)
+        # Summaries saved before feature progress existed don't have this field.
+        stored = {"featureProgress": [], **summary.structured_output}
+        output = GeneratedProjectSummary.model_validate(stored)
     except (TypeError, ValidationError):
         return ProjectAnalysisResult(status=AnalysisStatus.UNAVAILABLE)
 
@@ -66,6 +69,36 @@ def resolve_analysis_claims(
         )
         for claim in claims
     ]
+
+
+def resolve_project_blockers(
+    project: Project, generated_claims: list[SummaryClaim]
+) -> list[AnalysisClaimRead]:
+    """Prefer tracked blocker state when an analysis cites a deliverable."""
+    blocked_deliverables = [
+        item for item in project.deliverables if item.status == DeliverableStatus.BLOCKED
+    ]
+    blocked_ids = {f"deliverable:{item.id}" for item in blocked_deliverables}
+    completed_ids = {
+        f"deliverable:{item.id}"
+        for item in project.deliverables
+        if item.status == DeliverableStatus.COMPLETED
+    }
+    tracked_claims = [
+        SummaryClaim(
+            text=f"{item.title} is marked blocked.", evidence_ids=[f"deliverable:{item.id}"]
+        )
+        for item in blocked_deliverables
+    ]
+    remaining_claims = []
+    for claim in generated_claims:
+        deliverable_ids = {item for item in claim.evidence_ids if item.startswith("deliverable:")}
+        if deliverable_ids & blocked_ids:
+            continue
+        if deliverable_ids and deliverable_ids <= completed_ids:
+            continue
+        remaining_claims.append(claim)
+    return resolve_analysis_claims(project, tracked_claims + remaining_claims)
 
 
 def _claims_are_grounded(output: GeneratedProjectSummary, project: Project) -> bool:
@@ -128,7 +161,7 @@ def _evidence_index(project: Project) -> dict[str, AnalysisEvidenceRead]:
                 occurred_at=item.occurred_at,
                 url=item.url,
             )
-            for item in project.activity_items
+            for item in selected_project_activity(project)
         }
     )
     return evidence
@@ -140,6 +173,7 @@ def _claims(output: GeneratedProjectSummary) -> list[SummaryClaim]:
         *output.upcoming_milestones,
         *output.notable_activity,
         *output.blockers,
+        *output.feature_progress,
         *output.next_steps,
     ]
 

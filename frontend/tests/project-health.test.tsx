@@ -37,6 +37,41 @@ describe("Project health page", () => {
     expect(screen.getByText("Blocked")).toBeInTheDocument();
   });
 
+  test("shows score components and identifies last-synced activity as partial evidence", () => {
+    renderPage({
+      healthBreakdown: {
+        milestoneScore: 80,
+        blockerScore: null,
+        activityScore: 50,
+        usesLastSyncedActivity: true,
+        hasOverdueMilestone: false,
+      },
+    });
+
+    expect(screen.getByText(/Partial data.*last successful sync/)).toBeInTheDocument();
+    const breakdown = screen.getByLabelText("Health score components");
+    expect(within(breakdown).getByText("Milestones 80")).toBeInTheDocument();
+    expect(within(breakdown).getByText("Blockers —")).toBeInTheDocument();
+    expect(within(breakdown).getByText("Activity 50")).toBeInTheDocument();
+  });
+
+  test("keeps an overdue warning visible with no numeric score", () => {
+    renderPage({
+      healthScore: null,
+      overallHealth: "blocked",
+      healthBreakdown: {
+        milestoneScore: 30,
+        blockerScore: null,
+        activityScore: null,
+        usesLastSyncedActivity: false,
+        hasOverdueMilestone: true,
+      },
+    });
+
+    expect(screen.getByText("— / 100")).toBeInTheDocument();
+    expect(screen.getByText("An incomplete milestone is overdue")).toBeInTheDocument();
+  });
+
   test("shows a placeholder when the score can't be calculated", () => {
     renderPage({ healthScore: null, overallHealth: "unknown" });
 
@@ -75,7 +110,7 @@ describe("Project health page", () => {
     renderPage();
 
     expect(screen.getByText("Plan approved")).toBeInTheDocument();
-    expect(screen.getByText("Sep 05")).toBeInTheDocument();
+    expect(screen.getByText("Sep 05, 2026")).toBeInTheDocument();
     expect(screen.getByText("Core marketplace")).toBeInTheDocument();
     expect(screen.getByText("Final release")).toBeInTheDocument();
   });
@@ -340,6 +375,13 @@ describe("Project health page", () => {
     });
 
     expect(screen.getByText("Discord is not connected.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect Discord" })).toBeInTheDocument();
+  });
+
+  test("hides the Discord connection action when Discord is connected", () => {
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: "Connect Discord" })).not.toBeInTheDocument();
   });
 
   test("does not show data limitations while all integrations are healthy", () => {
@@ -460,10 +502,31 @@ Limitations:
     expect(screen.queryByText("All complete")).not.toBeInTheDocument();
   });
 
-  test.todo("shows each contributor's recent commits and pull requests");
-  test.todo("shows recent GitHub and Discord activity under the correct feature");
-  test.todo("updates the displayed analysis for the selected date range");
-  test.todo("opens the supporting evidence for summaries and health signals");
-  test.todo("shows stale integration warnings");
-  test.todo("shows synchronization progress and prevents duplicate sync requests");
+  test("the back arrow returns to the projects dashboard", () => {
+    renderPage();
+
+    expect(screen.getByRole("link", { name: "Back to projects" })).toHaveAttribute("href", "/projects");
+  });
+
+  test("shows each contributor's recent commits and pull requests", () => {
+    renderPage();
+
+    const card = screen.getByText("Contributor activity").closest("section");
+    expect(card).not.toBeNull();
+    expect(within(card!).getByText("priya")).toBeInTheDocument();
+    expect(within(card!).getByText("5 commits · 2 PRs")).toBeInTheDocument();
+    expect(within(card!).getByText("1 commit · 0 PRs")).toBeInTheDocument();
+  });
+
+  test("asks to connect GitHub before showing contributors", () => {
+    renderPage({ integrations: [], contributors: [] });
+
+    expect(screen.getByText("Connect GitHub to see who is contributing.")).toBeInTheDocument();
+  });
+
+  test("says when GitHub is connected but nobody contributed this week", () => {
+    renderPage({ contributors: [] });
+
+    expect(screen.getByText("No GitHub activity in the last 7 days.")).toBeInTheDocument();
+  });
 });

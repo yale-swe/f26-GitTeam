@@ -58,6 +58,7 @@ export type Project = {
     name: string;
     summary: string;
     features: string[];
+    completedFeatures: string[];
     deliverables: Deliverable[];
     milestones: Milestone[];
 };
@@ -145,11 +146,32 @@ export type AnalysisClaim = {
     evidence: AnalysisEvidence[];
 };
 
+export type FeatureSuggestion = AnalysisClaim & {
+    feature: string;
+    status: "in_progress" | "likely_done";
+};
+
+/** One GitHub user's commits and pull requests from the last 7 days. */
+export type ContributorActivity = {
+    login: string;
+    commits: number;
+    pullRequests: number;
+};
+
+export type HealthBreakdown = {
+    milestoneScore: number | null;
+    blockerScore: number | null;
+    activityScore: number | null;
+    usesLastSyncedActivity: boolean;
+    hasOverdueMilestone: boolean;
+};
+
 /** Information for the project-health page, from GET /api/projects/{projectId}/dashboard. */
 export type Dashboard = {
     project: Project;
     healthScore: number | null;
     overallHealth: HealthStatus;
+    healthBreakdown?: HealthBreakdown;
     integrations: IntegrationStatus[];
     upcomingDeadlines: Milestone[];
     recentActivity: ActivityItem[];
@@ -157,6 +179,8 @@ export type Dashboard = {
     nextSteps: string[];
     blockerDetails: AnalysisClaim[];
     nextStepDetails: AnalysisClaim[];
+    featureSuggestions: FeatureSuggestion[];
+    contributors: ContributorActivity[];
     analysisStatus: AnalysisStatus;
     latestSummary: Summary | null;
 };

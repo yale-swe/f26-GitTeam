@@ -1,27 +1,72 @@
 import uuid
-from datetime import UTC, datetime
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.access import accessible_to, project_not_found
 from app.auth import CurrentUserId
 from app.db import DbSession
+from app.models.activity import ActivityItem
 from app.models.deliverable import Deliverable
-from app.models.enums import AnalysisStatus, IntegrationState, MilestoneStatus, ProjectRole
+from app.models.enums import (
+    AnalysisStatus,
+    IntegrationProvider,
+    IntegrationState,
+    MilestoneStatus,
+    ProjectRole,
+)
 from app.models.milestone import Milestone
 from app.models.project import Project
 from app.models.project_member import ProjectMember
 from app.project_health import calculate_project_health
-from app.schemas.dashboard import DashboardResponse
+from app.schemas.dashboard import (
+    ContributorActivityRead,
+    DashboardResponse,
+    FeatureSuggestionRead,
+    HealthBreakdown,
+)
 from app.schemas.milestone import MilestoneInput
-from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
-from app.services.project_analysis import read_latest_project_analysis, resolve_analysis_claims
+from app.schemas.project import FeatureCompletionUpdate, ProjectCreate, ProjectRead, ProjectUpdate
+from app.services.project_activity import healthy_activity, selected_project_activity
+from app.services.project_analysis import (
+    read_latest_project_analysis,
+    resolve_analysis_claims,
+    resolve_project_blockers,
+)
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 RECENT_ACTIVITY_LIMIT = 20
+
+CONTRIBUTOR_WINDOW = timedelta(days=7)
+
+
+def _contributors(activity: list[ActivityItem]) -> list[ContributorActivityRead]:
+    """Count each GitHub user's commits and pull requests from the last 7 days."""
+    since = datetime.now(UTC) - CONTRIBUTOR_WINDOW
+    commits: Counter[str] = Counter()
+    pull_requests: Counter[str] = Counter()
+    for item in activity:
+        login = (item.details or {}).get("author_login")
+        if item.source != IntegrationProvider.GITHUB or not login or item.occurred_at < since:
+            continue
+        if item.kind == "commit":
+            commits[login] += 1
+        elif item.kind == "pull_request":
+            pull_requests[login] += 1
+    logins = sorted(
+        commits.keys() | pull_requests.keys(),
+        key=lambda login: (-(commits[login] + pull_requests[login]), login),
+    )
+    return [
+        ContributorActivityRead(
+            login=login, commits=commits[login], pull_requests=pull_requests[login]
+        )
+        for login in logins
+    ]
 
 
 def _get_project_or_404(db: DbSession, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
@@ -46,7 +91,7 @@ def _get_dashboard_project_or_404(
         select(Project)
         .where(Project.id == project_id, accessible_to(user_id))
         .options(
-            selectinload(Project.milestones),
+            selectinload(Project.milestones).selectinload(Milestone.deliverables),
             selectinload(Project.deliverables),
             selectinload(Project.integrations),
             selectinload(Project.activity_items),
@@ -121,13 +166,9 @@ def get_project_dashboard(
     """Return the stored project evidence and its calculated health in one response."""
 
     project = _get_dashboard_project_or_404(db, project_id, user_id)
-    current_sources = {
-        integration.provider
-        for integration in project.integrations
-        if integration.status == IntegrationState.HEALTHY
-    }
+    selected_activity = selected_project_activity(project)
     current_activity = sorted(
-        (item for item in project.activity_items if item.source in current_sources),
+        healthy_activity(selected_activity, project.integrations),
         key=lambda item: item.occurred_at,
         reverse=True,
     )
@@ -143,16 +184,34 @@ def get_project_dashboard(
 
     analysis = read_latest_project_analysis(project)
     blocker_evidence = analysis.output.blockers if analysis.output is not None else None
-    blocker_details = resolve_analysis_claims(project, blocker_evidence or [])
+    blocker_details = resolve_project_blockers(project, blocker_evidence or [])
     next_step_details = resolve_analysis_claims(
         project, analysis.output.next_steps if analysis.output is not None else []
     )
+    feature_claims = [
+        claim
+        for claim in (analysis.output.feature_progress if analysis.output is not None else [])
+        if claim.feature in project.features
+    ]
+    feature_suggestions = [
+        FeatureSuggestionRead(
+            feature=claim.feature,
+            status=claim.status,
+            text=resolved.text,
+            evidence_ids=resolved.evidence_ids,
+            evidence=resolved.evidence,
+        )
+        for claim, resolved in zip(
+            feature_claims, resolve_analysis_claims(project, feature_claims), strict=True
+        )
+    ]
     blockers = [claim.text for claim in blocker_details]
     next_steps = [claim.text for claim in next_step_details]
     assessment = calculate_project_health(
         milestones=project.milestones,
-        blockers=blockers if blocker_evidence is not None else None,
-        activity=current_activity,
+        blockers=blockers if blockers or blocker_evidence is not None else None,
+        blocker_analysis_available=blocker_evidence is not None,
+        activity=selected_activity,
         integrations=project.integrations,
     )
 
@@ -179,6 +238,13 @@ def get_project_dashboard(
         project=project,
         health_score=assessment.score,
         overall_health=assessment.status,
+        health_breakdown=HealthBreakdown(
+            milestone_score=assessment.milestone_score,
+            blocker_score=assessment.blocker_score,
+            activity_score=assessment.activity_score,
+            uses_last_synced_activity=assessment.uses_last_synced_activity,
+            has_overdue_milestone=assessment.has_overdue_milestone,
+        ),
         integrations=project.integrations,
         upcoming_deadlines=upcoming_deadlines,
         recent_activity=recent_activity,
@@ -188,6 +254,8 @@ def get_project_dashboard(
         next_step_details=next_step_details,
         analysis_status=analysis.status,
         latest_summary=latest_summary,
+        feature_suggestions=feature_suggestions,
+        contributors=_contributors(current_activity),
     )
 
 
@@ -206,6 +274,9 @@ def update_project(
         changed = True
     if payload.features is not None:
         project.features = payload.features
+        project.completed_features = [
+            f for f in project.completed_features if f in payload.features
+        ]
         changed = True
 
     if payload.milestones is not None:
@@ -224,6 +295,29 @@ def update_project(
     if changed:
         project.updated_at = datetime.now(UTC)
 
+    db.commit()
+    db.refresh(project)
+    return project
+
+
+@router.patch("/{project_id}/features", response_model=ProjectRead)
+def set_feature_completion(
+    project_id: uuid.UUID,
+    payload: FeatureCompletionUpdate,
+    db: DbSession,
+    user_id: CurrentUserId,
+) -> Project:
+    """Mark one of the project's features as done or not done."""
+    project = _get_project_or_404(db, project_id, user_id)
+    if payload.feature not in project.features:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="This feature isn't part of the project plan.",
+        )
+    done = [f for f in project.completed_features if f != payload.feature]
+    if payload.completed:
+        done.append(payload.feature)
+    project.completed_features = done
     db.commit()
     db.refresh(project)
     return project
