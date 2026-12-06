@@ -10,6 +10,7 @@ from app.models.enums import IntegrationProvider, IntegrationState
 from app.models.integration import Integration
 from app.models.project import Project
 from app.models.summary import Summary
+from app.services.summary_context import build_summary_context
 
 
 def _future(days: int) -> str:
@@ -383,7 +384,11 @@ def test_dashboard_resolves_activity_evidence_without_private_details(
         occurred_at=now - timedelta(hours=2),
         title="Deployment is blocked while credentials are missing",
         url="https://discord.com/channels/guild/channel/message-123",
-        details={"author_name": "Private teammate", "private_payload": "do-not-return"},
+        details={
+            "channel_id": "private-channel",
+            "author_name": "Private teammate",
+            "private_payload": "do-not-return",
+        },
     )
     db_session.add(activity)
     db_session.flush()
@@ -526,6 +531,157 @@ def test_dashboard_marks_analysis_stale_after_a_newer_sync(
     assert after["nextStepDetails"] == before["nextStepDetails"]
     assert after["latestSummary"]["text"] == "Analysis generated before the latest sync"
     assert after["healthScore"] == before["healthScore"]
+
+
+def test_dashboard_uses_only_the_selected_discord_channel(
+    client: TestClient, db_session: Session
+) -> None:
+    created = client.post("/api/projects", json=_plan()).json()
+    project_id = UUID(created["id"])
+    now = datetime.now(UTC)
+    old_message = ActivityItem(
+        project_id=project_id,
+        source=IntegrationProvider.DISCORD,
+        source_id="old-message",
+        kind="message",
+        occurred_at=now - timedelta(days=1),
+        title="Old channel message",
+        details={"channel_id": "old-channel"},
+    )
+    new_message = ActivityItem(
+        project_id=project_id,
+        source=IntegrationProvider.DISCORD,
+        source_id="new-message",
+        kind="message",
+        occurred_at=now - timedelta(days=10),
+        title="New channel message",
+        details={"channel_id": "new-channel"},
+    )
+    db_session.add_all(
+        [
+            old_message,
+            new_message,
+            Integration(
+                project_id=project_id,
+                provider=IntegrationProvider.DISCORD,
+                status=IntegrationState.HEALTHY,
+                config={"channel_id": "new-channel"},
+                last_successful_sync_at=now,
+            ),
+        ]
+    )
+    db_session.flush()
+    db_session.add(
+        Summary(
+            project_id=project_id,
+            text="Analysis from the old channel",
+            structured_output=_structured_analysis(
+                project_id, evidence_id=f"activity:{old_message.id}"
+            ),
+            generated_at=now - timedelta(hours=1),
+        )
+    )
+    db_session.commit()
+
+    body = client.get(f"/api/projects/{project_id}/dashboard").json()
+    detail = client.get(
+        f"/api/projects/{project_id}/milestones/{created['milestones'][0]['id']}"
+    ).json()
+    context = build_summary_context(db_session, project_id)
+
+    assert [item["title"] for item in body["recentActivity"]] == ["New channel message"]
+    assert [item["title"] for item in detail["recentActivity"]] == ["New channel message"]
+    assert [item.title for item in context.activity] == ["New channel message"]
+    assert body["healthBreakdown"]["activityScore"] == 50
+    assert body["analysisStatus"] == "unavailable"
+    assert body["blockerDetails"] == []
+
+
+def test_tracked_blockers_affect_health_and_clear_on_completion(
+    client: TestClient, db_session: Session
+) -> None:
+    created = client.post("/api/projects", json=_plan()).json()
+    project_id = UUID(created["id"])
+    deliverable = next(
+        item for item in created["deliverables"] if item["title"] == "Campus email verification"
+    )
+    dashboard_url = f"/api/projects/{project_id}/dashboard"
+    deliverable_url = f"/api/projects/{project_id}/deliverables/{deliverable['id']}"
+    now = datetime.now(UTC)
+    db_session.add_all(
+        [
+            Integration(
+                project_id=project_id,
+                provider=IntegrationProvider.GITHUB,
+                status=IntegrationState.HEALTHY,
+                last_successful_sync_at=now,
+            ),
+            ActivityItem(
+                project_id=project_id,
+                source=IntegrationProvider.GITHUB,
+                source_id="commit-1",
+                kind="commit",
+                occurred_at=now - timedelta(days=1),
+                title="Update login flow",
+            ),
+        ]
+    )
+    db_session.commit()
+    initial = client.get(dashboard_url).json()
+
+    assert client.patch(deliverable_url, json={"status": "blocked"}).status_code == 200
+    tracked = client.get(dashboard_url).json()
+    assert tracked["analysisStatus"] == "unavailable"
+    assert tracked["healthScore"] < initial["healthScore"]
+    evidence_id = f"deliverable:{deliverable['id']}"
+    assert tracked["blockerDetails"][0]["evidenceIds"] == [evidence_id]
+
+    db_session.add(
+        Summary(
+            project_id=project_id,
+            text="Analysis with the already tracked blocker",
+            structured_output=_structured_analysis(project_id, evidence_id=evidence_id),
+            generated_at=datetime.now(UTC),
+        )
+    )
+    db_session.commit()
+    with_analysis = client.get(dashboard_url).json()
+    assert with_analysis["analysisStatus"] == "current"
+    assert len(with_analysis["blockerDetails"]) == 1
+    assert with_analysis["healthBreakdown"]["blockerScore"] == 85
+
+    assert client.patch(deliverable_url, json={"status": "completed"}).status_code == 200
+    resolved = client.get(dashboard_url).json()
+    assert resolved["analysisStatus"] == "stale"
+    assert resolved["blockerDetails"] == []
+    assert resolved["healthScore"] > with_analysis["healthScore"]
+
+
+@pytest.mark.parametrize("action", ["edit_milestone", "add_deliverable"])
+def test_milestone_detail_edits_mark_saved_analysis_stale(
+    action: str, client: TestClient, db_session: Session
+) -> None:
+    created = client.post("/api/projects", json=_plan()).json()
+    project_id = UUID(created["id"])
+    milestone_url = f"/api/projects/{project_id}/milestones/{created['milestones'][0]['id']}"
+    dashboard_url = f"/api/projects/{project_id}/dashboard"
+    db_session.add(
+        Summary(
+            project_id=project_id,
+            text="Analysis before editing milestones",
+            structured_output=_structured_analysis(project_id),
+            generated_at=datetime.now(UTC),
+        )
+    )
+    db_session.commit()
+    assert client.get(dashboard_url).json()["analysisStatus"] == "current"
+
+    if action == "edit_milestone":
+        assert client.patch(milestone_url, json={"dueAt": _future(10)}).status_code == 200
+    else:
+        response = client.post(f"{milestone_url}/deliverables", json={"title": "Check deployment"})
+        assert response.status_code == 201
+    assert client.get(dashboard_url).json()["analysisStatus"] == "stale"
 
 
 @pytest.mark.parametrize(

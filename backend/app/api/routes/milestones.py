@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import selectinload
 
 from app.access import require_project_access
@@ -14,9 +14,9 @@ from app.milestone_progress import (
 )
 from app.models.activity import ActivityItem
 from app.models.deliverable import Deliverable
-from app.models.enums import IntegrationState, MilestoneStatus
-from app.models.integration import Integration
+from app.models.enums import MilestoneStatus
 from app.models.milestone import Milestone
+from app.models.project import Project
 from app.schemas.activity import ActivityItemRead
 from app.schemas.deliverable import (
     DeliverableInput,
@@ -25,6 +25,7 @@ from app.schemas.deliverable import (
     DeliverableUpdate,
 )
 from app.schemas.milestone import MilestoneDetailRead, MilestoneProgress, MilestoneUpdate
+from app.services.project_activity import has_healthy_selected_integration
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["milestones"])
 
@@ -64,16 +65,21 @@ def _saved(deliverable: Deliverable, milestone: Milestone) -> DeliverableSaved:
     )
 
 
+def _touch_project_plan(db: DbSession, project_id: uuid.UUID) -> None:
+    # The analysis freshness check reads the project timestamp, while these
+    # edits write to child rows.
+    db.execute(
+        update(Project).where(Project.id == project_id).values(updated_at=func.clock_timestamp())
+    )
+
+
 def _recent_activity(db: DbSession, project_id: uuid.UUID) -> list[ActivityItem]:
     """Recent items from healthy integrations only, matching the dashboard."""
 
-    healthy = select(Integration.provider).where(
-        Integration.project_id == project_id, Integration.status == IntegrationState.HEALTHY
-    )
     return list(
         db.scalars(
             select(ActivityItem)
-            .where(ActivityItem.project_id == project_id, ActivityItem.source.in_(healthy))
+            .where(ActivityItem.project_id == project_id, has_healthy_selected_integration())
             .order_by(ActivityItem.occurred_at.desc())
             .limit(RECENT_ACTIVITY_LIMIT)
         ).all()
@@ -141,6 +147,8 @@ def update_milestone(
         )
     if payload.status is not None:
         milestone.status = payload.status
+    if db.is_modified(milestone):
+        _touch_project_plan(db, project_id)
     db.commit()
     db.refresh(milestone)
     return _detail(db, project_id, milestone)
@@ -165,6 +173,7 @@ def add_deliverable(
     )
     db.add(deliverable)
     _sync_milestone_status(db, milestone)
+    _touch_project_plan(db, project_id)
     db.commit()
     db.refresh(deliverable)
     return _saved(deliverable, milestone)
@@ -190,8 +199,11 @@ def update_deliverable(
         deliverable.title = payload.title
     if payload.status is not None:
         deliverable.status = payload.status
+    deliverable_changed = db.is_modified(deliverable)
     milestone = _get_milestone(db, project_id, deliverable.milestone_id)
     _sync_milestone_status(db, milestone)
+    if deliverable_changed or db.is_modified(milestone):
+        _touch_project_plan(db, project_id)
     db.commit()
     db.refresh(deliverable)
     return _saved(deliverable, milestone)
