@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.auth import get_current_user
 from app.main import app
 from app.models.enums import (
+    DeliverableStatus,
     HealthStatus,
     IntegrationProvider,
     IntegrationState,
@@ -28,16 +29,25 @@ def _authenticated() -> Iterator[None]:
 NOW = datetime(2026, 10, 14, 12, 0, tzinfo=UTC)
 
 
-def _milestone(status: MilestoneStatus, days_until_due: int):
+def _milestone(
+    status: MilestoneStatus, days_until_due: int, deliverables: tuple[DeliverableStatus, ...] = ()
+):
     return SimpleNamespace(
         title="Beta release",
         due_at=NOW + timedelta(days=days_until_due),
         status=status,
+        deliverables=[SimpleNamespace(status=item) for item in deliverables],
     )
 
 
-def _integration(provider: IntegrationProvider, status: IntegrationState):
-    return SimpleNamespace(provider=provider, status=status)
+def _integration(
+    provider: IntegrationProvider, status: IntegrationState, *, previously_synced: bool = False
+):
+    return SimpleNamespace(
+        provider=provider,
+        status=status,
+        last_successful_sync_at=NOW if previously_synced else None,
+    )
 
 
 def _activity(provider: IntegrationProvider, days_ago: int = 1):
@@ -84,10 +94,38 @@ def test_health_returns_ok():
     assert body["database"] in {"ok", "unavailable"}
 
 
-@pytest.mark.skip(reason="Deliverables do not have completion state in the current schema")
-def test_calculates_progress_from_features_and_deliverables():
-    """Derive bounded project progress from the approved project plan."""
-    pass
+def test_partial_deliverable_completion_improves_milestone_score():
+    initial = _milestone(
+        MilestoneStatus.IN_PROGRESS, 3, (DeliverableStatus.PLANNED, DeliverableStatus.PLANNED)
+    )
+    progressed = _milestone(
+        MilestoneStatus.IN_PROGRESS, 3, (DeliverableStatus.COMPLETED, DeliverableStatus.PLANNED)
+    )
+    before = _assessment(milestones=[initial], **_current_integration_evidence())
+    after = _assessment(milestones=[progressed], **_current_integration_evidence())
+    assert before.milestone_score == 70
+    assert after.milestone_score == 85
+    assert before.score == 85
+    assert after.score == 93
+
+
+def test_finishing_one_milestone_does_not_reshuffle_remaining_milestones():
+    first = _milestone(MilestoneStatus.IN_PROGRESS, 30)
+    others = [_milestone(MilestoneStatus.IN_PROGRESS, 35), _milestone(MilestoneStatus.AT_RISK, 40)]
+    evidence = _current_integration_evidence()
+    before = _assessment(milestones=[first, *others], **evidence)
+    first.status = MilestoneStatus.COMPLETED
+    after = _assessment(milestones=[first, *others], **evidence)
+    assert (before.score, after.score) == (89, 91)
+
+
+def test_equal_deadlines_produce_the_same_score_in_either_order():
+    first = _milestone(MilestoneStatus.IN_PROGRESS, 30)
+    second = _milestone(MilestoneStatus.AT_RISK, 30)
+    evidence = _current_integration_evidence()
+    assert _assessment(milestones=[first, second], **evidence) == _assessment(
+        milestones=[second, first], **evidence
+    )
 
 
 def test_flags_overdue_milestones_and_unresolved_blockers():
@@ -151,6 +189,14 @@ def test_status_is_blocked_when_work_is_overdue():
     assert result.status == HealthStatus.BLOCKED
 
 
+def test_overdue_milestone_is_flagged_when_no_numeric_score_is_available():
+    result = _assessment(milestones=[_milestone(MilestoneStatus.PLANNED, -1)])
+
+    assert result.score is None
+    assert result.status == HealthStatus.BLOCKED
+    assert result.has_overdue_milestone
+
+
 def test_resolving_blocker_recalculates_health_and_status():
     """Improve derived health when the evidence no longer contains an active blocker."""
     evidence = {
@@ -202,6 +248,29 @@ def test_no_activity_from_healthy_integration_lowers_health_score():
 
     assert result.score == 75
     assert result.status == HealthStatus.AT_RISK
+
+
+@pytest.mark.parametrize("discord_days_ago", [None, 1])
+def test_failed_sync_preserves_the_last_synced_activity_component(discord_days_ago):
+    activity = [_activity(IntegrationProvider.GITHUB)]
+    if discord_days_ago is not None:
+        activity.append(_activity(IntegrationProvider.DISCORD, discord_days_ago))
+    github = _integration(IntegrationProvider.GITHUB, IntegrationState.HEALTHY)
+    discord = _integration(
+        IntegrationProvider.DISCORD, IntegrationState.HEALTHY, previously_synced=True
+    )
+    evidence = {
+        "milestones": [_milestone(MilestoneStatus.IN_PROGRESS, 30)],
+        "activity": activity,
+        "integrations": [github, discord],
+    }
+    before = _assessment(**evidence)
+    discord.status = IntegrationState.FAILED
+    after = _assessment(**evidence)
+
+    assert before.score == after.score == (85 if discord_days_ago is None else 95)
+    assert not before.uses_last_synced_activity
+    assert after.uses_last_synced_activity
 
 
 def test_grounded_blockers_affect_health_without_a_discord_integration():

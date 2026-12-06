@@ -1,19 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import ActivityRow from "@/components/ActivityRow/ActivityRow";
 import AppShell from "@/components/AppShell/AppShell";
 import Button from "@/components/Button/Button";
 import Card from "@/components/Card/Card";
+import DiscordChannelPicker from "@/components/DiscordChannelPicker/DiscordChannelPicker";
 import Icon, { type IconName } from "@/components/Icon/Icon";
 import PageHeader from "@/components/PageHeader/PageHeader";
 import SectionHeader from "@/components/SectionHeader/SectionHeader";
 import SetupStepper from "@/components/SetupStepper/SetupStepper";
 import StatusPill from "@/components/StatusPill/StatusPill";
-import { getDiscordInviteUrl, listDiscordChannels } from "@/lib/api";
-import type { DiscordGuildOption } from "@/lib/types";
-import type { DraftDiscordChannel } from "@/lib/projectDraft";
 import { useProjectDraft } from "@/lib/useProjectDraft";
 import styles from "./ConnectIntegrations.module.css";
 
@@ -67,77 +63,6 @@ function SelectionOption({
 
 export default function ConnectIntegrations() {
   const { draft, updateDraft, hydrated } = useProjectDraft();
-  const [guilds, setGuilds] = useState<DiscordGuildOption[] | null>(null);
-  const [channelsError, setChannelsError] = useState<string | null>(null);
-  const [loadingChannels, setLoadingChannels] = useState(true);
-  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
-  const [inviteError, setInviteError] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    let request = 0;
-
-    function load(initial: boolean) {
-      const current = ++request;
-      if (initial) {
-        setLoadingChannels(true);
-        setChannelsError(null);
-      }
-      listDiscordChannels()
-        .then((data) => {
-          if (!active || current !== request) return;
-          setGuilds(data);
-          setChannelsError(null);
-        })
-        .catch(() => {
-          if (!active || current !== request || !initial) return;
-          setChannelsError("Discord channels couldn't be loaded. Try refreshing the page.");
-        })
-        .finally(() => {
-          if (!active || current !== request || !initial) return;
-          setLoadingChannels(false);
-        });
-    }
-
-    load(true);
-
-    // Discord does not notify this page when the bot is added. Coming back to
-    // the tab is what loads the new server's channels.
-    function onVisible() {
-      if (document.visibilityState === "visible") load(false);
-    }
-
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      active = false;
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    getDiscordInviteUrl()
-      .then((url) => {
-        if (active) setInviteUrl(url);
-      })
-      .catch(() => {
-        if (active) setInviteError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const isSelected = (channelId: string) =>
-    draft.discordChannels.some((c) => c.channelId === channelId);
-
-  const selectChannel = (selection: DraftDiscordChannel) => {
-    const already = isSelected(selection.channelId);
-    updateDraft({
-      discordChannels: already ? [] : [selection],
-    });
-  };
-
   return (
     <AppShell activeNav="projects" showProjectContext={false}>
       <PageHeader
@@ -212,62 +137,12 @@ export default function ConnectIntegrations() {
               title="Choose a Discord channel"
               description="Select the project channel with decisions, blockers, and coordination context."
             />
-            {inviteUrl && (
-              <div className={styles.invite}>
-                <a
-                  className={styles.inviteLink}
-                  href={inviteUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Invite the bot to a server
-                </a>
-                <p className={styles.bodySmall}>
-                  After Discord adds the bot, come back to this tab. The channel list updates on its own.
-                </p>
-              </div>
-            )}
-            {inviteError && (
-              <p className={styles.bodySmall} role="alert">
-                The bot invite link couldn&apos;t be loaded.
-              </p>
-            )}
-            {loadingChannels && <p className={styles.bodySmall}>Loading channels…</p>}
-            {channelsError && (
-              <p className={styles.bodySmall} role="alert">
-                {channelsError}
-              </p>
-            )}
-            {!loadingChannels &&
-              !channelsError &&
-              guilds &&
-              guilds.length === 0 && (
-                <p className={styles.bodySmall}>
-                  No Discord channels are available to the DevSync bot yet.
-                </p>
-              )}
-            {!loadingChannels &&
-              !channelsError &&
-              guilds?.map((guild) =>
-                guild.channels.map((channel) => (
-                  <SelectionOption
-                    key={`${guild.id}:${channel.id}`}
-                    name={`# ${channel.name}`}
-                    meta={guild.name}
-                    selected={hydrated && isSelected(channel.id)}
-                    icon="hash-16-gray"
-                    selectedIcon="hash-16-blue"
-                    onToggle={() =>
-                      selectChannel({
-                        guildId: guild.id,
-                        channelId: channel.id,
-                        guildName: guild.name,
-                        channelName: channel.name,
-                      })
-                    }
-                  />
-                )),
-              )}
+            <DiscordChannelPicker
+              selectedChannelId={hydrated ? draft.discordChannels[0]?.channelId : null}
+              onSelect={(selection) =>
+                updateDraft({ discordChannels: selection ? [selection] : [] })
+              }
+            />
           </Card>
         </div>
 

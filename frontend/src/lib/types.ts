@@ -158,11 +158,20 @@ export type ContributorActivity = {
     pullRequests: number;
 };
 
+export type HealthBreakdown = {
+    milestoneScore: number | null;
+    blockerScore: number | null;
+    activityScore: number | null;
+    usesLastSyncedActivity: boolean;
+    hasOverdueMilestone: boolean;
+};
+
 /** Information for the project-health page, from GET /api/projects/{projectId}/dashboard. */
 export type Dashboard = {
     project: Project;
     healthScore: number | null;
     overallHealth: HealthStatus;
+    healthBreakdown?: HealthBreakdown;
     integrations: IntegrationStatus[];
     upcomingDeadlines: Milestone[];
     recentActivity: ActivityItem[];

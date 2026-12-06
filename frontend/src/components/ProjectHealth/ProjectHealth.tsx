@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import ActivityRow from "@/components/ActivityRow/ActivityRow";
 import AppShell from "@/components/AppShell/AppShell";
 import Button from "@/components/Button/Button";
 import Card from "@/components/Card/Card";
+import type { DiscordChannelSelection } from "@/components/DiscordChannelPicker/DiscordChannelPicker";
+import DiscordConnectOverlay from "@/components/DiscordConnectOverlay/DiscordConnectOverlay";
 import FeatureChecklist from "@/components/FeatureChecklist/FeatureChecklist";
 import Icon, { type IconName } from "@/components/Icon/Icon";
 import PageHeader from "@/components/PageHeader/PageHeader";
@@ -24,7 +27,7 @@ import {
   timeAgo,
   toTimelineState,
 } from "@/lib/dashboardFormat";
-import type { AnalysisEvidence, Dashboard } from "@/lib/types";
+import type { AnalysisEvidence, Dashboard, HealthBreakdown } from "@/lib/types";
 import styles from "./ProjectHealth.module.css";
 
 const evidenceTypeLabels: Record<AnalysisEvidence["evidenceType"], string> = {
@@ -63,6 +66,8 @@ type ProjectHealthProps = {
   summaryError?: string | null;
   onSync?: () => void;
   onConnectGitHub?: () => void;
+  onConnectDiscord?: (selection: DiscordChannelSelection) => Promise<void>;
+  onDiscordChannelsError?: () => void;
   isSyncing?: boolean;
   githubError?: string | null;
   discordError?: string | null;
@@ -76,16 +81,21 @@ export default function ProjectHealth({
   summaryError = null,
   onSync,
   onConnectGitHub,
+  onConnectDiscord,
+  onDiscordChannelsError,
   isSyncing = false,
   githubError = null,
   discordError = null,
 }: ProjectHealthProps) {
-  const { project, healthScore, overallHealth, integrations, nextStepDetails, latestSummary, upcomingDeadlines, blockerDetails, recentActivity, analysisStatus } = dashboard;
+  const [discordOverlayOpen, setDiscordOverlayOpen] = useState(false);
+  const { project, healthScore, healthBreakdown, overallHealth, integrations, nextStepDetails, latestSummary, upcomingDeadlines, blockerDetails, recentActivity, analysisStatus } = dashboard;
   const healthStatus = overallHealth;
   const analysisIsStale = analysisStatus === "stale";
   const dataLimitations = integrationLimitations(integrations);
 
   const githubConnected = integrations.some((item) => item.provider === "github");
+  const discordConnected = integrations.some((item) => item.provider === "discord");
+  const canSync = githubConnected || discordConnected;
   const githubActivity = recentActivity.filter((item) => item.source === "github");
   const discordActivity = recentActivity.filter((item) => item.source === "discord");
   const evidence: { label: string; dot: IconName }[] = [
@@ -118,21 +128,42 @@ export default function ProjectHealth({
   const deliverablePercent =
     currentDeliverables.length === 0 ? 0 : Math.round((completedDeliverables / currentDeliverables.length) * 100);
 
-  const metrics: { label: string; value: string; note: string; tone?: "green" | "amber" | "red" | "gray" }[] = [
+  const healthNotes: string[] = [];
+  if (healthScore == null) {
+    healthNotes.push("Not enough data to calculate yet");
+  } else {
+    if (healthBreakdown?.usesLastSyncedActivity) {
+      healthNotes.push("Partial data · uses activity from the last successful sync");
+    } else if (dataLimitations.length || analysisStatus === "unavailable") {
+      healthNotes.push("Calculated from partial project data");
+    }
+    if (analysisIsStale) {
+      healthNotes.push("Uses last known blockers; refresh summary");
+    }
+    if (healthNotes.length === 0) healthNotes.push("Calculated from current project data");
+  }
+  if (healthBreakdown?.hasOverdueMilestone) {
+    healthNotes.push("An incomplete milestone is overdue");
+  }
+
+  const metrics: {
+    label: string;
+    value: string;
+    notes: string[];
+    tone?: "green" | "amber" | "red" | "gray";
+    breakdown?: HealthBreakdown;
+  }[] = [
     {
       label: "Overall health",
       value: healthScore == null ? "— / 100" : `${healthScore} / 100`,
-      note: healthScore == null
-        ? "Not enough data to calculate yet"
-        : analysisIsStale
-          ? "Uses last known blockers; refresh summary"
-          : "Calculated from current project data",
+      notes: healthNotes,
       tone: statusToColor(healthStatus),
+      breakdown: healthScore == null ? undefined : healthBreakdown,
     },
     {
       label: "Plan progress",
       value: hasMilestones ? `${progressPercent}%` : "—",
-      note: hasMilestones ? `${completedCount} of ${milestones.length} milestones complete` : "No milestones yet",
+      notes: [hasMilestones ? `${completedCount} of ${milestones.length} milestones complete` : "No milestones yet"],
     },
     {
       label: "Current milestone",
@@ -141,11 +172,11 @@ export default function ProjectHealth({
         : currentMilestone
           ? `${currentIndex + 1} / ${milestones.length}`
           : "All complete",
-      note: !hasMilestones
+      notes: [!hasMilestones
         ? "Add milestones to the project plan"
         : currentMilestone
           ? `${currentMilestone.title} · ${dueText(currentMilestone.dueAt)}`
-          : "Every milestone is done",
+          : "Every milestone is done"],
     },
   ];
   return (
@@ -163,17 +194,46 @@ export default function ProjectHealth({
         title="Project health"
         description="Where the project stands based on the plan, GitHub work, and Discord context."
         actions={
-          githubConnected ? (
-            <Button variant="primary" icon="activity-15-white" onClick={onSync} disabled={isSyncing}>
-              {isSyncing ? "Syncing…" : "Sync now"}
-            </Button>
-          ) : (
-            <Button variant="primary" icon="github-16-white" onClick={onConnectGitHub}>
-              Connect GitHub
-            </Button>
-          )
+          <>
+            {canSync && (
+              <Button variant="primary" icon="activity-15-white" onClick={onSync} disabled={isSyncing}>
+                {isSyncing ? "Syncing…" : "Sync now"}
+              </Button>
+            )}
+            {!githubConnected && (
+              <Button
+                variant={canSync ? "secondary" : "primary"}
+                icon={canSync ? "github-16-gray" : "github-16-white"}
+                onClick={onConnectGitHub}
+              >
+                Connect GitHub
+              </Button>
+            )}
+            {!discordConnected && (
+              <Button
+                variant={canSync ? "secondary" : "primary"}
+                icon={canSync ? "discord-16-gray" : "discord-16-white"}
+                onClick={() => setDiscordOverlayOpen(true)}
+              >
+                Connect Discord
+              </Button>
+            )}
+          </>
         }
       />
+      {discordOverlayOpen && (
+        <DiscordConnectOverlay
+          projectName={project.name}
+          onClose={() => setDiscordOverlayOpen(false)}
+          onConnect={async (selection) => {
+            await onConnectDiscord?.(selection);
+          }}
+          onLoadError={() => {
+            onDiscordChannelsError?.();
+            setDiscordOverlayOpen(false);
+          }}
+        />
+      )}
       {githubError && (
         <p className={styles.summaryError} role="alert">
           {githubError}
@@ -256,7 +316,14 @@ export default function ProjectHealth({
             <p className={`${styles.metricValue} ${metric.tone ? styles[metric.tone] : ""}`}>
               {metric.value}
             </p>
-            <p className={styles.metricNote}>{metric.note}</p>
+            {metric.notes.map((note) => <p key={note} className={styles.metricNote}>{note}</p>)}
+            {metric.breakdown && (
+              <div className={styles.metricBreakdown} aria-label="Health score components">
+                <span>Milestones {metric.breakdown.milestoneScore ?? "—"}</span>
+                <span>Blockers {metric.breakdown.blockerScore ?? "—"}</span>
+                <span>Activity {metric.breakdown.activityScore ?? "—"}</span>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -413,7 +480,7 @@ export default function ProjectHealth({
               </p>
             ) : (
               blockerDetails.map((blocker) => (
-                <article key={blocker.text} className={`${styles.contextItem} ${styles.contextBlocker}`}>
+                <article key={`${blocker.text}:${blocker.evidenceIds.join(",")}`} className={`${styles.contextItem} ${styles.contextBlocker}`}>
                   <div className={styles.contextType}>
                     <StatusPill tone="amber">Blocker</StatusPill>
                     <span className={styles.channel}>

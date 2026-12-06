@@ -140,6 +140,15 @@ A team member views the current state of a project. DevSync combines the project
 - **UC4-AC5 — State-driven:** WHILE an integration is stale or failed, DevSync shall display that state and shall not present its data as current. The last validated analysis may remain visible only when it is clearly labeled stale.
 - **UC4-AC6 — Unwanted behavior:** IF no synchronized activity is available for a project, THEN DevSync shall display an empty or unknown state rather than inventing project activity.
 
+The health score weights milestone health at 50%, blockers at 30%, and activity
+at 20% when those inputs are available. The milestone component averages the
+full plan and uses status, deadline, and deliverable completion for each milestone.
+Tracked blockers count immediately and are counted once when an analysis also
+cites them. Activity is scoped to the selected connections. When a sync fails,
+the score can use its last successful sync alongside another healthy connection.
+The dashboard labels this as partial data. An overdue open milestone keeps the
+project status blocked even when there is insufficient data for a numeric score.
+
 ### UC5 — Generate a Progress Summary `[must have]`
 
 **Actors:** Team member, LLM service
@@ -606,13 +615,23 @@ components:
         text: {type: string}
         evidenceIds: {type: array, items: {type: string}, minItems: 1}
         evidence: {type: array, items: {$ref: '#/components/schemas/AnalysisEvidence'}, minItems: 1}
+    HealthBreakdown:
+      type: object
+      required: [milestoneScore, blockerScore, activityScore, usesLastSyncedActivity, hasOverdueMilestone]
+      properties:
+        milestoneScore: {type: [integer, 'null'], minimum: 0, maximum: 100}
+        blockerScore: {type: [integer, 'null'], minimum: 0, maximum: 100}
+        activityScore: {type: [integer, 'null'], minimum: 0, maximum: 100}
+        usesLastSyncedActivity: {type: boolean}
+        hasOverdueMilestone: {type: boolean}
     Dashboard:
       type: object
-      required: [project, healthScore, overallHealth, integrations, upcomingDeadlines, recentActivity, blockers, nextSteps, blockerDetails, nextStepDetails, analysisStatus, latestSummary]
+      required: [project, healthScore, overallHealth, healthBreakdown, integrations, upcomingDeadlines, recentActivity, blockers, nextSteps, blockerDetails, nextStepDetails, analysisStatus, latestSummary]
       properties:
         project: {$ref: '#/components/schemas/Project'}
         healthScore: {type: [integer, 'null'], minimum: 0, maximum: 100}
         overallHealth: {type: string, enum: [healthy, at_risk, blocked, unknown]}
+        healthBreakdown: {$ref: '#/components/schemas/HealthBreakdown'}
         integrations: {type: array, items: {$ref: '#/components/schemas/IntegrationStatus'}}
         upcomingDeadlines: {type: array, items: {$ref: '#/components/schemas/Milestone'}}
         recentActivity: {type: array, items: {$ref: '#/components/schemas/ActivityItem'}}
@@ -623,7 +642,7 @@ components:
         analysisStatus:
           type: string
           enum: [current, stale, unavailable]
-          description: Stale responses retain the last validated blockers and next steps until analysis is refreshed.
+          description: Stale responses retain grounded blockers and next steps. Current deliverable status determines whether its blocker still counts.
         latestSummary:
           anyOf:
             - {$ref: '#/components/schemas/Summary'}

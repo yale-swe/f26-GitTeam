@@ -26,7 +26,7 @@ def health(db: DbSession) -> dict[str, str]:
     dependencies=[Depends(get_current_user)],
 )
 def score_project_health(payload: HealthScoreRequest) -> HealthScoreResponse:
-    """Calculate a project score from the evidence currently shown by the UI."""
+    """Calculate a project score from supplied evidence without reading a project."""
 
     assessment = calculate_project_health(
         milestones=payload.milestones,

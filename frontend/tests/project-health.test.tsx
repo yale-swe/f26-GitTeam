@@ -37,6 +37,41 @@ describe("Project health page", () => {
     expect(screen.getByText("Blocked")).toBeInTheDocument();
   });
 
+  test("shows score components and identifies last-synced activity as partial evidence", () => {
+    renderPage({
+      healthBreakdown: {
+        milestoneScore: 80,
+        blockerScore: null,
+        activityScore: 50,
+        usesLastSyncedActivity: true,
+        hasOverdueMilestone: false,
+      },
+    });
+
+    expect(screen.getByText(/Partial data.*last successful sync/)).toBeInTheDocument();
+    const breakdown = screen.getByLabelText("Health score components");
+    expect(within(breakdown).getByText("Milestones 80")).toBeInTheDocument();
+    expect(within(breakdown).getByText("Blockers —")).toBeInTheDocument();
+    expect(within(breakdown).getByText("Activity 50")).toBeInTheDocument();
+  });
+
+  test("keeps an overdue warning visible with no numeric score", () => {
+    renderPage({
+      healthScore: null,
+      overallHealth: "blocked",
+      healthBreakdown: {
+        milestoneScore: 30,
+        blockerScore: null,
+        activityScore: null,
+        usesLastSyncedActivity: false,
+        hasOverdueMilestone: true,
+      },
+    });
+
+    expect(screen.getByText("— / 100")).toBeInTheDocument();
+    expect(screen.getByText("An incomplete milestone is overdue")).toBeInTheDocument();
+  });
+
   test("shows a placeholder when the score can't be calculated", () => {
     renderPage({ healthScore: null, overallHealth: "unknown" });
 
@@ -340,6 +375,13 @@ describe("Project health page", () => {
     });
 
     expect(screen.getByText("Discord is not connected.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect Discord" })).toBeInTheDocument();
+  });
+
+  test("hides the Discord connection action when Discord is connected", () => {
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: "Connect Discord" })).not.toBeInTheDocument();
   });
 
   test("does not show data limitations while all integrations are healthy", () => {
