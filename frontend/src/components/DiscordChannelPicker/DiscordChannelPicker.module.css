@@ -1,3 +1,27 @@
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.invite {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inviteLink {
+  color: var(--ds-blue);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.inviteNote {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
 .state {
   color: var(--ds-text-muted);
   font-size: 13px;

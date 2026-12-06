@@ -22,6 +22,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
     getDashboard: vi.fn(),
     generateProjectSummary: vi.fn(),
     listDiscordChannels: vi.fn(),
+    getDiscordInviteUrl: vi.fn(async () => "https://discord.com/oauth2/authorize?client_id=1"),
     connectDiscord: vi.fn(),
     syncDiscord: vi.fn(),
 }));

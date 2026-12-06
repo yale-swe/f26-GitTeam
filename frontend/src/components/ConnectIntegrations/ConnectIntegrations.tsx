@@ -63,7 +63,6 @@ function SelectionOption({
 
 export default function ConnectIntegrations() {
   const { draft, updateDraft, hydrated } = useProjectDraft();
-
   return (
     <AppShell activeNav="projects" showProjectContext={false}>
       <PageHeader

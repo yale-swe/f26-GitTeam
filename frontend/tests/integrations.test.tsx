@@ -2,14 +2,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import ConnectIntegrations from "@/components/ConnectIntegrations/ConnectIntegrations";
-import { listDiscordChannels } from "@/lib/api";
+import { getDiscordInviteUrl, listDiscordChannels } from "@/lib/api";
 import type { DiscordGuildOption } from "@/lib/types";
 
 // Replace API calls with fakes; keep everything else in api.ts real.
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  getDiscordInviteUrl: vi.fn(),
   listDiscordChannels: vi.fn(),
 }));
+
+const inviteUrl =
+  "https://discord.com/oauth2/authorize?client_id=998877&scope=bot&permissions=66560";
 
 const guilds: DiscordGuildOption[] = [
   {
@@ -25,6 +29,8 @@ const guilds: DiscordGuildOption[] = [
 beforeEach(() => {
   window.localStorage.clear();
   vi.mocked(listDiscordChannels).mockReset();
+  vi.mocked(getDiscordInviteUrl).mockReset();
+  vi.mocked(getDiscordInviteUrl).mockResolvedValue(inviteUrl);
 });
 
 afterEach(() => {
@@ -64,6 +70,26 @@ describe("GitHub and Discord onboarding", () => {
     render(<ConnectIntegrations />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't be loaded/);
+  });
+
+  test("links to the bot invite and refreshes channels when this tab is visible again", async () => {
+    let calls = 0;
+    vi.mocked(listDiscordChannels).mockImplementation(async () => {
+      calls += 1;
+      return calls === 1 ? [] : guilds;
+    });
+
+    render(<ConnectIntegrations />);
+
+    const invite = await screen.findByRole("link", { name: "Invite the bot to a server" });
+    expect(invite).toHaveAttribute("href", inviteUrl);
+    expect(invite).toHaveAttribute("target", "_blank");
+    expect(await screen.findByText(/No Discord channels are available/)).toBeInTheDocument();
+
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    expect(await screen.findByRole("button", { name: /# dev/ })).toBeInTheDocument();
+    expect(screen.queryByText(/No Discord channels are available/)).not.toBeInTheDocument();
   });
 
   test("shows an empty state when no channels are available", async () => {
