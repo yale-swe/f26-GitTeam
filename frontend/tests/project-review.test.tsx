@@ -63,11 +63,16 @@ beforeEach(() => {
   vi.mocked(connectDiscord).mockReset();
   vi.mocked(syncDiscord).mockReset();
   vi.mocked(getGitHubInstallUrl).mockReset();
+  // Milestone dates must fall within two years of today; pin today so the
+  // 2030 fixture dates stay valid.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2030, 0, 1, 12));
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("Final project onboarding review", () => {
