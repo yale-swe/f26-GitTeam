@@ -4,6 +4,10 @@ DevSync is a project-health and coordination platform for small software teams. 
 
 DevSync does not replace GitHub or Discord. It gives a higher-level view of the project that neither tool provides on its own.
 
+## Live site
+
+The deployed app is [https://f26-git-team.vercel.app](https://f26-git-team.vercel.app). Sign in with Google. The API is [https://devsync-backend-x9xj.onrender.com](https://devsync-backend-x9xj.onrender.com). `GET /api/health` returns `{"status":"ok","database":"ok"}`. The free API sleeps after about 15 minutes, so the first request can take about 30 seconds.
+
 ## MVP
 
 A user can:
