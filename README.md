@@ -30,23 +30,82 @@ Pipeline: **project specification → external activity → structured project d
 
 ```
 .
-├── frontend/              Next.js app (port 3000)
-│   └── src/
-│       ├── app/           Routes and layouts (App Router)
-│       └── lib/api.ts     Helper for calling the backend
-├── backend/               FastAPI app (port 8000)
-│   ├── app/
-│   │   ├── main.py        App factory, CORS, router registration
-│   │   ├── config.py      Settings loaded from environment / .env
-│   │   ├── db.py          SQLAlchemy engine, session, Base model
-│   │   └── api/routes/    One module per API area
+├── frontend/              Next.js app (port 3000). See frontend/README.md
+│   ├── src/app/           Routes. Each page renders one component
+│   ├── src/components/    Screens and shared UI, one folder per component
+│   ├── src/lib/           API client, types, onboarding draft, Supabase
+│   └── tests/             Vitest tests
+├── backend/               FastAPI app (port 8000). See backend/README.md
+│   ├── app/               Application code (routes, models, integrations)
 │   ├── migrations/        Alembic database migrations
 │   └── tests/             pytest suite
-├── docs/                  Setup guides: Supabase, GitHub App, deployment
-├── docker-compose.yml     Postgres + backend + frontend
+├── docs/                  Supabase, GitHub App, and deployment guides
+├── docker-compose.yml     Postgres + backend + frontend, for local use
 ├── render.yaml            Render blueprint for the deployed backend
-└── .github/workflows/     CI (lint, type-check, test, build)
+└── .github/workflows/     CI: lint, type-check, test, and build
 ```
+
+## Code structure
+
+A page in `frontend/src/app/` does not talk to Postgres. It renders a component. That component calls `frontend/src/lib/api.ts`, which sends the signed-in user's Supabase token to FastAPI. FastAPI checks the token, reads and writes Postgres, and calls GitHub, Discord, or OpenRouter when a route needs them.
+
+### Backend
+
+| Path | Role |
+| --- | --- |
+| `backend/app/main.py` | Creates the app, CORS, and the `/api` routers. `GET /api/health` and `/api/experiments/*` are public. Every other route requires a Supabase access token. |
+| `backend/app/api/routes/` | HTTP handlers, one module per area: projects, milestones, summaries, spec import, GitHub, Discord, health, experiments. |
+| `backend/app/models/` | SQLAlchemy tables: projects, members, milestones, deliverables, integrations, activity, summaries, experiment counts. |
+| `backend/app/schemas/` | Request and response models. |
+| `backend/app/services/` | Builds the summary context and stores the generated summary. |
+| `backend/app/integrations/` | GitHub, Discord, and OpenRouter clients. Sync writes activity rows. It does not regenerate the summary. |
+| `backend/app/spec_import/` | Reads an uploaded spec and turns it into a project plan. |
+| `backend/app/auth.py` | Verifies the Supabase token. |
+| `backend/app/access.py` | Checks that the caller is a member of the project. |
+| `backend/app/config.py` | Settings loaded from the environment and `backend/.env`. |
+| `backend/migrations/` | Alembic revisions. The app does not migrate on startup. |
+| `backend/tests/` | pytest. See [backend/README.md](backend/README.md). |
+
+### Frontend
+
+| Path | Role |
+| --- | --- |
+| `frontend/src/app/` | Routes listed below. A `page.tsx` renders one component. |
+| `frontend/src/components/<Name>/` | That screen, plus a CSS module next to it. Shared pieces (`Button`, `Card`, `AppShell`) live here too. |
+| `frontend/src/components/DiscordChannelPicker/` | Shared Discord channel list and bot invite. Onboarding and the health page both use it. |
+| `frontend/src/lib/api.ts` | Backend calls. |
+| `frontend/src/lib/github.ts` | GitHub install, repository choice, and sync. |
+| `frontend/src/lib/projectDraft.ts` | The plan being created, kept in the browser until the project exists. |
+| `frontend/src/lib/supabase/` | Browser and server Supabase clients used for Google sign-in. |
+| `frontend/tests/` | Vitest. See [frontend/README.md](frontend/README.md). |
+
+| Route | Screen |
+| --- | --- |
+| `/` | Landing page and sign-in experiment |
+| `/login` | Google sign-in |
+| `/auth/callback` | Supabase returns the signed-in user here |
+| `/projects` | Project list |
+| `/projects/new` | Project plan |
+| `/projects/new/import` | Upload a specification |
+| `/projects/new/integrations` | Choose GitHub and one Discord channel |
+| `/projects/new/review` | Create the project and connect the selected sources |
+| `/health` | Health dashboard for the selected project |
+| `/milestones` | Milestones for the selected project |
+| `/milestones/[milestoneId]` | One milestone |
+| `/integrations/github/callback` | GitHub returns here after the app is installed |
+
+## Documentation
+
+| Document | What it answers |
+| --- | --- |
+| [README.md](README.md) | How to run, test, deploy, and where the code lives |
+| [backend/README.md](backend/README.md) | Backend layout, and the steps to add a pytest |
+| [frontend/README.md](frontend/README.md) | Frontend layout, and the steps to add a Vitest test |
+| [docs/supabase.md](docs/supabase.md) | Google sign-in, the Supabase Postgres URL, and the Data API lockdown |
+| [docs/github-app.md](docs/github-app.md) | Create the dev and production GitHub Apps |
+| [docs/deployment.md](docs/deployment.md) | The deployment checklist, including the live smoke tests |
+| `backend/.env.example`, `frontend/.env.example` | Every setting, with no secrets |
+| http://localhost:8000/docs | Interactive API reference while the backend is running |
 
 ## Getting started
 
@@ -138,12 +197,34 @@ DevSync uses **Supabase for managed Postgres and for sign-in (Auth)** — all
 API logic stays in FastAPI and Alembic owns the schema. Day-to-day you develop against the local
 Docker Postgres above; the Supabase project is for shared integration and
 deployment. See [`docs/supabase.md`](docs/supabase.md) for connection details,
-sign-in setup, project access, and the Data API lockdown, and
-[`docs/deployment.md`](docs/deployment.md) for the deployment checklist.
+sign-in setup, project access, and the Data API lockdown.
+
+## Deploying
+
+The deployed app has four pieces. `docker-compose.yml` is only for local development.
+
+- **Frontend** on Vercel, from the `frontend` directory.
+- **Backend** on Render, built from `backend/Dockerfile` using [`render.yaml`](render.yaml).
+- **Postgres and Auth** on the same Supabase project.
+- **Google sign-in** through Supabase Auth.
+
+[`docs/deployment.md`](docs/deployment.md) is the same checklist with the smoke-test commands. The steps below are enough to bring a deployment up.
+
+1. Apply migrations to Supabase once: put the Session pooler URL in `backend/.env` as `DATABASE_URL` (prefix `postgresql+psycopg://`, port 5432) and run `alembic upgrade head` from `backend/` with the virtualenv active. See [`docs/supabase.md`](docs/supabase.md). Point `.env` back at local Postgres before you run tests.
+2. In Render, choose **New → Blueprint** and select this repo. When it asks for the `sync: false` variables in `render.yaml`, set `DATABASE_URL`, `SUPABASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_ID`, and the four `GITHUB_APP_*` values. Set `CORS_ORIGINS` to `["http://localhost:3000"]` until the Vercel URL exists. Leave `SUPABASE_JWT_SECRET` empty unless the project still uses the legacy HS256 secret. Apply the blueprint. `GET https://<render-host>/api/health` should return `{"status":"ok","database":"ok"}`.
+3. In Vercel, import this repo, set **Root Directory** to `frontend`, and add `NEXT_PUBLIC_API_URL` (the Render URL, no trailing slash), `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY` before the first deploy. These are inlined at build time.
+4. Set Render's `CORS_ORIGINS` to `["https://<your-vercel-domain>.vercel.app"]`. Render redeploys. Without this, the browser blocks every API call.
+5. In Supabase → Authentication → URL Configuration, set **Site URL** to the Vercel URL and add `https://<vercel-domain>/auth/callback` to **Redirect URLs**. Keep `http://localhost:3000/auth/callback`.
+6. Create the production GitHub App in [`docs/github-app.md`](docs/github-app.md). Its redirect URI is `https://<vercel-domain>/integrations/github/callback`. Put that app's credentials in the Render `GITHUB_APP_*` variables.
+7. In Google Cloud, the OAuth client's redirect URI stays `https://<project-ref>.supabase.co/auth/v1/callback`. Move the consent screen from **Testing** to **In production**, or only listed test users can sign in.
+
+The backend does not run migrations on startup. After a migration is merged, run `alembic upgrade head` against the Supabase `DATABASE_URL` before the new backend code is used.
+
+Render's free instance sleeps after about 15 minutes. The next request can take about 30 seconds.
 
 ## Testing
 
-The backend test suite uses pytest and needs the local Docker Postgres running with migrations applied (`docker compose up -d db`, then `alembic upgrade head`). It refuses to run against a non-local database. After installing the development dependencies shown above:
+The backend test suite uses pytest and needs the local Docker Postgres running (`docker compose up -d db`). pytest drops and recreates the `public` schema, and it refuses to run against a non-local database. After installing the development dependencies shown above:
 
 ```bash
 cd backend
@@ -160,19 +241,26 @@ pytest -k health
 
 A few tests are still marked as skipped because the behaviour they describe is not built yet (each skip reason says why). When you build that feature, replace the skeleton with real setup and assertions and remove the skip marker.
 
-The frontend test suite uses Vitest and Testing Library. Run the component and page tests with:
+The frontend test suite uses Vitest and Testing Library. It does not need Postgres or a running backend. Run it with:
 
 ```bash
 cd frontend
 npm test
 ```
 
-Use `npm run test:watch` while implementing frontend features. Scenarios for features that are not built yet are marked with `test.todo`; replace each TODO with rendering, user interactions, and assertions when you build it.
+Use `npm run test:watch` while implementing frontend features. One file:
+
+```bash
+npm test -- tests/projects.test.tsx
+```
+
+Scenarios for features that are not built yet are marked with `test.todo`. Replace each TODO with rendering, user interactions, and assertions when you build it.
+
+CI (`.github/workflows/ci.yml`) runs on every pull request. The backend job uses Python 3.12 and Postgres 16, then `ruff check`, `ruff format --check`, `alembic upgrade head`, and `pytest`. The frontend job uses Node.js 22, then `npm test`, `npm run lint`, `npx tsc --noEmit`, and `npm run build`.
 
 ### Test coverage
 
-Statement coverage was measured on November 19, 2026 across the backend `app/`
-package and all frontend TypeScript/TSX files under `src/`.
+Statement coverage was measured on November 19, 2026 across the backend `app/` package and all frontend TypeScript/TSX files under `src/`.
 
 | Codebase | Statement coverage | Test result |
 | -------- | -----------------: | ----------- |
@@ -191,6 +279,31 @@ coverage report -m
 cd frontend
 npx vitest run --coverage --coverage.include='src/**/*.{ts,tsx}'
 ```
+
+### Add a backend test
+
+Do this from `backend/` with the virtualenv active and the local Docker Postgres running. The same steps are in [backend/README.md](backend/README.md).
+
+1. Confirm `DATABASE_URL` in `backend/.env` uses host `localhost`, `127.0.0.1`, or `db`. pytest drops and recreates the `public` schema on that database. Any other host is refused. Do not point it at Supabase.
+2. Add `backend/tests/test_<feature>.py`. pytest only collects files in `backend/tests/` whose names start with `test_`.
+3. Name each test function `test_<behavior>`. Use the `client` fixture for a signed-in request, `anon_client` when the request must be rejected, and `db_session` when the test checks stored rows. All three are defined in `backend/tests/conftest.py` and do not need to be imported.
+4. Do not call Discord, GitHub, or OpenRouter. Set settings or the HTTP client with `monkeypatch`, as `backend/tests/test_discord_invite.py` does.
+5. Run `pytest tests/test_<feature>.py`. For one test, `pytest tests/test_<feature>.py -k <name>`.
+6. Run `ruff check tests/test_<feature>.py` and `ruff format tests/test_<feature>.py`. Ruff's line length is 100.
+
+To finish a test that is already skipped, delete the `@pytest.mark.skip(...)` line, write the setup and assertions in that function, and run the file.
+
+### Add a frontend test
+
+Do this from `frontend/` after `npm install`. The same steps are in [frontend/README.md](frontend/README.md).
+
+1. Add `frontend/tests/<feature>.test.tsx`, or `<feature>.test.ts` when the test does not render a component. Vitest loads `frontend/tests/setup.ts` and treats `@/` as `frontend/src`.
+2. Import the component from `@/components/...` or `@/lib/...`. Render it with `render` from `@testing-library/react`. Query with `screen.getByRole` or `await screen.findByRole`. Click with `fireEvent` or `@testing-library/user-event`.
+3. Do not call the backend. Mock the functions the component imports. For a screen that uses `@/lib/api`, follow the `vi.mock("@/lib/api", ...)` setup in `frontend/tests/integrations.test.tsx`. Call `mockReset()` in `beforeEach` and `cleanup()` in `afterEach`.
+4. Run `npm test -- tests/<feature>.test.tsx`.
+5. Run `npx eslint tests/<feature>.test.tsx`.
+
+To finish a `test.todo`, delete that line and write a `test("...", () => { ... })` with the same description. Render the component, perform the action, and assert what the user should see.
 
 ## Common tasks
 
