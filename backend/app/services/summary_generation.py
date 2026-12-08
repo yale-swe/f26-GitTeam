@@ -23,6 +23,7 @@ def generate_and_store_summary(
 
     context = build_summary_context(db, project_id)
     generated = (generator or generate_project_summary)(context)
+    # Keep display text and the structured claims together for later evidence lookups.
     summary = Summary(
         project_id=project_id,
         text=render_summary(generated),

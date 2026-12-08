@@ -166,6 +166,7 @@ def get_project_dashboard(
     """Return the stored project evidence and its calculated health in one response."""
 
     project = _get_dashboard_project_or_404(db, project_id, user_id)
+    # Scoring can use last-synced activity, while the recent feed only shows healthy sources.
     selected_activity = selected_project_activity(project)
     current_activity = sorted(
         healthy_activity(selected_activity, project.integrations),
@@ -182,6 +183,7 @@ def get_project_dashboard(
         key=lambda milestone: milestone.due_at,
     )
 
+    # Resolve blockers against current deliverable state before displaying or counting them.
     analysis = read_latest_project_analysis(project)
     blocker_evidence = analysis.output.blockers if analysis.output is not None else None
     blocker_details = resolve_project_blockers(project, blocker_evidence or [])

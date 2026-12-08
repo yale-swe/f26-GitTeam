@@ -88,10 +88,13 @@ def calculate_project_health(
         MilestoneStatus(item.status) != MilestoneStatus.COMPLETED and _as_utc(item.due_at) < now
         for item in milestones
     )
+    # An empty list means the available analysis found zero blockers.
+    # None means no blocker evidence is available to score.
     blocker_score = max(0, 100 - 15 * len(blockers)) if blockers is not None else None
     score = None
     if milestone_score is not None and activity_score is not None:
         weighted_evidence = milestone_score * MILESTONE_WEIGHT + activity_score * ACTIVITY_WEIGHT
+        # Rescale the milestone and activity weights to fill the score when blocker data is missing.
         baseline = weighted_evidence / (MILESTONE_WEIGHT + ACTIVITY_WEIGHT)
         if blockers is not None and not blocker_analysis_available:
             # A known blocker can only lower the provisional score when the
@@ -102,6 +105,7 @@ def calculate_project_health(
         else:
             score = _round_score(weighted_evidence + blocker_score * BLOCKER_WEIGHT)
 
+    # An overdue milestone forces Blocked even when the numeric score is unavailable.
     if has_overdue_milestone or (score is not None and score < 50):
         status = HealthStatus.BLOCKED
     elif score is None:
@@ -157,6 +161,7 @@ def _score_one_milestone(milestone: MilestoneEvidence, now: datetime) -> float:
     completed, total, _ = calculate_progress(milestone.deliverables)
     scheduled_score = max(0, base - penalty)
     progress = completed / total if total else 0
+    # Each completed deliverable closes a share of the gap between the scheduled score and 100.
     return scheduled_score + (100 - scheduled_score) * progress
 
 
@@ -165,6 +170,7 @@ def _score_activity(
     sources: set[IntegrationProvider],
     now: datetime,
 ) -> int:
+    """Average activity recency with equal weight for each provider."""
     source_scores: list[int] = []
     for source in sources:
         source_activity = [item for item in activity if item.source == source]

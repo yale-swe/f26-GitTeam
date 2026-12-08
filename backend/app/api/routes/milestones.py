@@ -199,6 +199,7 @@ def update_deliverable(
         deliverable.title = payload.title
     if payload.status is not None:
         deliverable.status = payload.status
+    # Capture the edit before syncing the milestone flushes the deliverable.
     deliverable_changed = db.is_modified(deliverable)
     milestone = _get_milestone(db, project_id, deliverable.milestone_id)
     _sync_milestone_status(db, milestone)

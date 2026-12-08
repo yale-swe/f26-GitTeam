@@ -93,6 +93,7 @@ export default function ProjectHealth({
   const analysisIsStale = analysisStatus === "stale";
   const dataLimitations = integrationLimitations(integrations);
 
+  // Connection status controls the header actions. Activity comes from the dashboard feed.
   const githubConnected = integrations.some((item) => item.provider === "github");
   const discordConnected = integrations.some((item) => item.provider === "discord");
   const canSync = githubConnected || discordConnected;
@@ -103,6 +104,8 @@ export default function ProjectHealth({
     { label: plural(discordActivity.length, "Discord message"), dot: "dot-7-green" },
     { label: plural(blockerDetails.length, "unresolved blocker"), dot: "dot-7-amber" },
   ];
+
+  // Build the timeline and find the first unfinished milestone for the progress preview.
   const timeline = project.milestones.map((milestone) => ({
     id: milestone.id,
     label: milestone.title,
@@ -128,6 +131,7 @@ export default function ProjectHealth({
   const deliverablePercent =
     currentDeliverables.length === 0 ? 0 : Math.round((completedDeliverables / currentDeliverables.length) * 100);
 
+  // The backend calculates the score. These notes explain which evidence it could use.
   const healthNotes: string[] = [];
   if (healthScore == null) {
     healthNotes.push("Not enough data to calculate yet");
@@ -142,6 +146,7 @@ export default function ProjectHealth({
     }
     if (healthNotes.length === 0) healthNotes.push("Calculated from current project data");
   }
+  // Keep the overdue warning visible even when the backend cannot provide a numeric score.
   if (healthBreakdown?.hasOverdueMilestone) {
     healthNotes.push("An incomplete milestone is overdue");
   }
@@ -187,6 +192,7 @@ export default function ProjectHealth({
       projects={projects}
       integrations={integrations}
     >
+      {/* Project navigation and integration actions */}
       <PageHeader
         eyebrow={project.name}
         backHref="/projects"
@@ -245,6 +251,7 @@ export default function ProjectHealth({
         </p>
       )}
 
+      {/* Saved AI summary, refresh controls, and evidence freshness */}
       <Card className={styles.executiveSummary}>
         <div className={styles.summaryHeading}>
           <div className={styles.question}>
@@ -309,6 +316,7 @@ export default function ProjectHealth({
         </div>
       </Card>
 
+      {/* Health score breakdown, plan progress, and current milestone */}
       <div className={styles.metricsRow}>
         {metrics.map((metric) => (
           <div key={metric.label} className={styles.metric}>
@@ -330,6 +338,7 @@ export default function ProjectHealth({
 
       <div className={styles.workspace}>
         <div className={styles.mainColumn}>
+          {/* Milestone links and deliverable progress for the current milestone */}
           <Card>
             <SectionHeader
               title="Milestone timeline"
@@ -379,6 +388,7 @@ export default function ProjectHealth({
             )}
           </Card>
 
+          {/* Synced GitHub and Discord activity from the dashboard feed */}
           <Card>
             <SectionHeader
               title="Recent GitHub work"
@@ -417,6 +427,7 @@ export default function ProjectHealth({
             )}
           </Card>
 
+          {/* Feature completion is saved by the team. AI suggestions are shown alongside it. */}
           <Card>
             <SectionHeader
               title="Work by feature"
@@ -433,6 +444,7 @@ export default function ProjectHealth({
         </div>
 
         <div className={styles.sideColumn}>
+          {/* Countdown for the earliest unfinished milestone returned by the dashboard */}
           <Card tone="amber">
             {nextDeadline ? (
               <>
@@ -467,6 +479,7 @@ export default function ProjectHealth({
             )}
           </Card>
 
+          {/* Tracked and AI-suggested blockers after the backend resolves their evidence */}
           <Card>
             <SectionHeader
               title="Blockers"
@@ -522,6 +535,7 @@ export default function ProjectHealth({
             )}
           </Card>
 
+          {/* Backend totals for each GitHub contributor over the last seven days */}
           <Card>
             <SectionHeader title="Contributor activity" description="GitHub commits and pull requests, last 7 days" />
             {!githubConnected ? (
@@ -542,6 +556,7 @@ export default function ProjectHealth({
             )}
           </Card>
 
+          {/* AI recommendations and the source records behind each one */}
           <Card tone="blue">
             <SectionHeader
               title="Suggested next steps"

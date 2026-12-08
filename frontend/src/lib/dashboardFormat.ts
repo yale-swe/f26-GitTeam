@@ -73,6 +73,7 @@ export function formatExecutiveSummary(text: string) {
         }
     }
 
+    // Older summaries can be plain text without the section headings.
     if (!structuredReport) return cleanSummaryText(text);
 
     const summary = EXECUTIVE_SECTIONS.flatMap((section) => claims[section].slice(0, 1));

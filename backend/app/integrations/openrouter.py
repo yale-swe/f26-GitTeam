@@ -170,6 +170,7 @@ def _request_body(context: ProjectSummaryContext) -> dict[str, Any]:
                 "schema": GeneratedProjectSummary.model_json_schema(by_alias=True),
             },
         },
+        # Require the requested parameters (including the schema) and deny data collection.
         "provider": {
             "require_parameters": True,
             "data_collection": "deny",
@@ -178,6 +179,7 @@ def _request_body(context: ProjectSummaryContext) -> dict[str, Any]:
 
 
 def _parse_summary(response: httpx.Response) -> GeneratedProjectSummary:
+    """Takes the response from OpenRouter as JSON, and parses each section"""
     try:
         body = response.json()
         choice = body["choices"][0]
@@ -186,10 +188,12 @@ def _parse_summary(response: httpx.Response) -> GeneratedProjectSummary:
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise InvalidSummaryResponse() from exc
 
+    # Reject incomplete responses before parsing, even if their content looks like JSON.
     if finish_reason != "stop" or not isinstance(content, str) or not content.strip():
         raise InvalidSummaryResponse()
 
     try:
+        # The provider envelope contains the actual summary as a JSON string.
         payload = json.loads(content)
         return GeneratedProjectSummary.model_validate(payload)
     except (json.JSONDecodeError, ValidationError, TypeError) as exc:

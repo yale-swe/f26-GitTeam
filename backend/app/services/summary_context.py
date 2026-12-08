@@ -114,6 +114,7 @@ def build_summary_context(
             )
             for milestone in project.milestones
         ],
+        # Limit the prompt to recent, current activity while scoring the full selection.
         activity=[
             SummaryActivityEvidence(
                 evidence_id=_evidence_id("activity", item.id),
@@ -135,6 +136,7 @@ def _limitations(
     current_sources: set[IntegrationProvider],
     current_activity: list[ActivityItem],
 ) -> list[str]:
+    """Tell the model which sources are missing, out of date, or empty."""
     limitations: list[str] = []
     connected_sources = {item.provider for item in project.integrations}
 
@@ -162,4 +164,5 @@ def _limitations(
 
 
 def _evidence_id(kind: str, value: uuid.UUID) -> str:
+    """Build a type-prefixed ID the dashboard can resolve after generation."""
     return f"{kind}:{value}"
