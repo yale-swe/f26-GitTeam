@@ -73,6 +73,7 @@ def connect_discord(
     integration.status = IntegrationState.CONNECTED
     integration.last_sync_error = None
     if not same_channel:
+        # The previous successful sync belongs to the old channel.
         integration.last_successful_sync_at = None
     db.commit()
     db.refresh(integration)
@@ -87,8 +88,9 @@ def sync_discord(
 ) -> tuple[Integration, int]:
     """Import human messages from the project's channel into activity items.
 
-    Rows are keyed by Discord message id, so syncing the same history again
-    updates the existing activity instead of inserting a duplicate.
+    Each Discord message id maps to one Discord activity row per project.
+    Return the updated integration and the number of messages processed,
+    including updates to existing rows.
     """
     project = db.get(Project, project_id)
     if project is None:
@@ -114,17 +116,20 @@ def sync_discord(
             token=settings.discord_bot_token,
             client=client,
         )
+        # Only persist human messages from this project's selected channel.
         rows = [
             _activity_row(project.id, guild_id, channel_id, message)
             for message in messages
             if not message.author_bot and message.channel_id == channel_id
         ]
     except DiscordError as exc:
+        # Keep the last successful timestamp and cached activity on failure.
         integration.status = IntegrationState.FAILED
         integration.last_sync_error = exc.message
         db.commit()
         raise
     if rows:
+        # Apply changes to existing messages while preserving their activity IDs.
         stmt = insert(ActivityItem).values(rows)
         stmt = stmt.on_conflict_do_update(
             constraint="uq_activity_items_source",
@@ -161,6 +166,7 @@ def _activity_row(
     channel_id: str,
     message: DiscordMessage,
 ) -> dict:
+    """Store a message as project activity with a Discord link and source details."""
     guild = message.guild_id or guild_id
     return {
         "id": uuid.uuid4(),
@@ -183,6 +189,7 @@ def _activity_row(
 
 
 def _title(message: DiscordMessage) -> str:
+    """Use message text or an attachment name as a short label for the activity feed."""
     text = message.content.strip()
     if not text and message.attachments:
         text = message.attachments[0].filename or "Attachment"

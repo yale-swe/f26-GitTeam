@@ -27,6 +27,7 @@ from app.services.summary_context import build_summary_context
 
 
 def _generated_summary(**overrides) -> dict:
+    """Build a complete summary payload with per-test section overrides."""
     payload = {
         "recentProgress": [
             {
@@ -114,6 +115,7 @@ def test_generated_summary_rejects_blank_or_unexpected_content() -> None:
 
 
 def test_summary_context_contains_grounded_project_evidence(db_session: Session) -> None:
+    """Expose citation IDs for project records while omitting raw config and activity details."""
     ids = {
         kind: uuid.uuid4()
         for kind in ["project", "milestone", "deliverable", "integration", "activity"]
@@ -210,6 +212,7 @@ def test_summary_context_excludes_stale_and_other_project_activity(
             )
         ],
     )
+    # Both excluded items are newer than the valid commit, so recency alone cannot pass.
     stale_discord = ActivityItem(
         project=project,
         source=IntegrationProvider.DISCORD,
@@ -330,6 +333,7 @@ def _project_payload() -> dict:
 
 
 def _generated_from_context(context) -> GeneratedProjectSummary:
+    """Stand in for OpenRouter with claims that cite the project's actual context IDs."""
     milestone = context.milestones[0]
     deliverable = milestone.deliverables[0]
     return GeneratedProjectSummary(
@@ -383,6 +387,7 @@ def test_summary_endpoint_generates_stores_and_returns_latest_summary(
     assert "Limitations:" in body["text"]
     assert "Evidence: milestone:" in body["text"]
 
+    # Verify the structured claims separately from the rendered text returned by the POST.
     stored = list(db_session.scalars(select(Summary).where(Summary.project_id == project_id)))
     assert len(stored) == 1
     assert stored[0].id == uuid.UUID(body["id"])
@@ -496,6 +501,7 @@ def test_summary_is_allowed_again_after_the_cooldown(
     created = client.post("/api/projects", json=_project_payload()).json()
     assert client.post(f"/api/projects/{created['id']}/summaries").status_code == 201
 
+    # Age the saved summary to exercise the cooldown without waiting.
     stored = db_session.scalars(select(Summary)).one()
     stored.generated_at = datetime.now(UTC) - timedelta(seconds=61)
     db_session.commit()

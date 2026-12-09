@@ -1,3 +1,5 @@
+"""Project-scoped routes for milestone details and deliverable edits."""
+
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
@@ -51,14 +53,14 @@ def _get_milestone(db: DbSession, project_id: uuid.UUID, milestone_id: uuid.UUID
 
 
 def _sync_milestone_status(db: DbSession, milestone: Milestone) -> None:
-    """Let deliverable completion decide the milestone's status (see milestone_progress)."""
-
+    """Refresh the deliverables after saving their changes, then recalculate status."""
     db.flush()
     db.refresh(milestone, attribute_names=["deliverables"])
     milestone.status = status_after_deliverable_change(milestone.status, milestone.deliverables)
 
 
 def _saved(deliverable: Deliverable, milestone: Milestone) -> DeliverableSaved:
+    """Include the parent milestone's status so the UI can update both together."""
     return DeliverableSaved(
         **DeliverableRead.model_validate(deliverable).model_dump(),
         milestone_status=milestone.status,
@@ -66,16 +68,14 @@ def _saved(deliverable: Deliverable, milestone: Milestone) -> DeliverableSaved:
 
 
 def _touch_project_plan(db: DbSession, project_id: uuid.UUID) -> None:
-    # The analysis freshness check reads the project timestamp, while these
-    # edits write to child rows.
+    """Update the project timestamp used to detect stale analysis after child-row edits."""
     db.execute(
         update(Project).where(Project.id == project_id).values(updated_at=func.clock_timestamp())
     )
 
 
 def _recent_activity(db: DbSession, project_id: uuid.UUID) -> list[ActivityItem]:
-    """Recent items from healthy integrations only, matching the dashboard."""
-
+    """Return project-wide activity from healthy integrations for the milestone view."""
     return list(
         db.scalars(
             select(ActivityItem)
@@ -87,6 +87,7 @@ def _recent_activity(db: DbSession, project_id: uuid.UUID) -> list[ActivityItem]
 
 
 def _detail(db: DbSession, project_id: uuid.UUID, milestone: Milestone) -> MilestoneDetailRead:
+    """Build the detail view with the milestone's deadline order and deliverable progress."""
     siblings = list(
         db.scalars(
             select(Milestone.id)
@@ -127,6 +128,7 @@ def update_milestone(
     db: DbSession,
     user_id: CurrentUserId,
 ) -> MilestoneDetailRead:
+    """Apply supplied changes and enforce completion when every deliverable is done."""
     require_project_access(db, project_id, user_id)
     milestone = _get_milestone(db, project_id, milestone_id)
     if payload.title is not None:
@@ -166,6 +168,7 @@ def add_deliverable(
     db: DbSession,
     user_id: CurrentUserId,
 ) -> DeliverableSaved:
+    """Add a deliverable and refresh the milestone's status and plan timestamp."""
     require_project_access(db, project_id, user_id)
     milestone = _get_milestone(db, project_id, milestone_id)
     deliverable = Deliverable(
@@ -187,6 +190,7 @@ def update_deliverable(
     db: DbSession,
     user_id: CurrentUserId,
 ) -> DeliverableSaved:
+    """Edit a deliverable and reflect any completion change on its parent milestone."""
     require_project_access(db, project_id, user_id)
     deliverable = db.scalars(
         select(Deliverable).where(
