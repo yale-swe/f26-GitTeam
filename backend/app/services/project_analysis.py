@@ -35,9 +35,11 @@ def read_latest_project_analysis(project: Project) -> ProjectAnalysisResult:
     except (TypeError, ValidationError):
         return ProjectAnalysisResult(status=AnalysisStatus.UNAVAILABLE)
 
+    # Check citations first so stale claims cannot point to evidence from a removed source.
     if not _claims_are_grounded(output, project):
         return ProjectAnalysisResult(status=AnalysisStatus.UNAVAILABLE)
 
+    # Stale analysis keeps its valid claims so users can see the last known results.
     generated_at = _as_utc(summary.generated_at)
     if _as_utc(project.updated_at) > generated_at:
         return ProjectAnalysisResult(status=AnalysisStatus.STALE, output=output)
@@ -93,8 +95,10 @@ def resolve_project_blockers(
     remaining_claims = []
     for claim in generated_claims:
         deliverable_ids = {item for item in claim.evidence_ids if item.startswith("deliverable:")}
+        # The tracked deliverable already represents this blocker.
         if deliverable_ids & blocked_ids:
             continue
+        # Drop the claim once all deliverables it cites are complete.
         if deliverable_ids and deliverable_ids <= completed_ids:
             continue
         remaining_claims.append(claim)
@@ -102,6 +106,7 @@ def resolve_project_blockers(
 
 
 def _claims_are_grounded(output: GeneratedProjectSummary, project: Project) -> bool:
+    """Check whether every citation resolves to evidence available for this project."""
     allowed = set(_evidence_index(project))
     cited = {evidence_id for claim in _claims(output) for evidence_id in claim.evidence_ids}
     return cited <= allowed

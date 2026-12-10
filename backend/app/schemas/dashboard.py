@@ -26,6 +26,7 @@ class AnalysisEvidenceRead(CamelModel):
     url: str | None = None
 
 
+# Include the original citations and their resolved records so the UI can show each source.
 class AnalysisClaimRead(CamelModel):
     text: str
     evidence_ids: list[str]
@@ -45,6 +46,7 @@ class ContributorActivityRead(CamelModel):
     pull_requests: int
 
 
+# Keep the component scores and freshness flags together so the UI can explain the result.
 class HealthBreakdown(CamelModel):
     milestone_score: int | None = Field(ge=0, le=100)
     blocker_score: int | None = Field(ge=0, le=100)

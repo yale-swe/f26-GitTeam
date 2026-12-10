@@ -12,6 +12,7 @@ from app.models.project import Project
 
 
 def selected_project_activity(project: Project) -> list[ActivityItem]:
+    """Keep selected activity available for scoring, including cached rows during an outage."""
     integrations = {item.provider: item for item in project.integrations}
     selected = []
     for item in project.activity_items:
@@ -29,6 +30,7 @@ def selected_project_activity(project: Project) -> list[ActivityItem]:
 def healthy_activity(
     activity: Sequence[ActivityItem], integrations: Sequence[Integration]
 ) -> list[ActivityItem]:
+    """Keep only current sources for the dashboard feed and summary prompt."""
     sources = {item.provider for item in integrations if item.status == IntegrationState.HEALTHY}
     return [item for item in activity if item.source in sources]
 

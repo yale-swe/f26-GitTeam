@@ -49,6 +49,7 @@ export default function HealthDashboardLoader() {
 
         try {
             await generateProjectSummary(dashboard.project.id);
+            // The dashboard response includes the score recalculated with the new blocker analysis.
             setRefreshedDashboard(await getDashboard(dashboard.project.id));
         } catch {
             setSummaryError("The summary could not be generated. Please try again.");

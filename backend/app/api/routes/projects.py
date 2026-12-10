@@ -70,6 +70,7 @@ def _contributors(activity: list[ActivityItem]) -> list[ContributorActivityRead]
 
 
 def _get_project_or_404(db: DbSession, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
+    """Load the project plan if the user has access."""
     stmt = (
         select(Project)
         .where(Project.id == project_id, accessible_to(user_id))
@@ -87,6 +88,7 @@ def _get_project_or_404(db: DbSession, project_id: uuid.UUID, user_id: uuid.UUID
 def _get_dashboard_project_or_404(
     db: DbSession, project_id: uuid.UUID, user_id: uuid.UUID
 ) -> Project:
+    """Load the accessible project with the activity and summaries used by the dashboard."""
     stmt = (
         select(Project)
         .where(Project.id == project_id, accessible_to(user_id))
@@ -105,10 +107,10 @@ def _get_dashboard_project_or_404(
 
 
 def _build_milestone(spec: MilestoneInput) -> Milestone:
-    """Create a Milestone (plus its nested Deliverables) from an input payload.
+    """Build a milestone and its deliverables from the submitted plan.
 
-    SQLAlchemy fills in `deliverable.milestone_id` and `deliverable.project_id`
-    automatically once the milestone is attached to a project and committed.
+    The milestone relationship supplies each deliverable's milestone ID.
+    Callers attach each deliverable to the project to fill its separate project ID.
     """
     return Milestone(
         title=spec.title,
@@ -120,6 +122,7 @@ def _build_milestone(spec: MilestoneInput) -> Milestone:
 
 @router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
 def create_project(payload: ProjectCreate, db: DbSession, user_id: CurrentUserId) -> Project:
+    """Save the initial project plan and give its creator owner access."""
     project = Project(
         name=payload.name,
         summary=payload.summary,
@@ -164,8 +167,8 @@ def get_project_dashboard(
     project_id: uuid.UUID, db: DbSession, user_id: CurrentUserId
 ) -> DashboardResponse:
     """Return the stored project evidence and its calculated health in one response."""
-
     project = _get_dashboard_project_or_404(db, project_id, user_id)
+    # Scoring can use last-synced activity, while the recent feed only shows healthy sources.
     selected_activity = selected_project_activity(project)
     current_activity = sorted(
         healthy_activity(selected_activity, project.integrations),
@@ -182,6 +185,7 @@ def get_project_dashboard(
         key=lambda milestone: milestone.due_at,
     )
 
+    # Resolve blockers against current deliverable state before displaying or counting them.
     analysis = read_latest_project_analysis(project)
     blocker_evidence = analysis.output.blockers if analysis.output is not None else None
     blocker_details = resolve_project_blockers(project, blocker_evidence or [])
@@ -263,6 +267,7 @@ def get_project_dashboard(
 def update_project(
     project_id: uuid.UUID, payload: ProjectUpdate, db: DbSession, user_id: CurrentUserId
 ) -> Project:
+    """Update the supplied plan fields and keep completion for retained feature names."""
     project = _get_project_or_404(db, project_id, user_id)
     changed = False
 
@@ -290,8 +295,7 @@ def update_project(
         changed = True
 
     # Relationship-only changes do not necessarily issue an UPDATE for the
-    # project row, so explicitly advance the plan timestamp used to invalidate
-    # blocker and next-step analysis.
+    # project row, so advance the timestamp the dashboard uses to check analysis freshness.
     if changed:
         project.updated_at = datetime.now(UTC)
 

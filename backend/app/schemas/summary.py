@@ -83,6 +83,7 @@ class SummaryIntegrationEvidence(CamelModel):
     last_successful_sync_at: datetime | None = None
 
 
+# This preliminary score is built before the model returns its blocker analysis.
 class SummaryHealthEvidence(CamelModel):
     score: int | None = Field(default=None, ge=0, le=100)
     status: HealthStatus
